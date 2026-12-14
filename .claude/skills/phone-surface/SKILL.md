@@ -54,10 +54,14 @@ description: How the Touch Jockey phone/tablet web surface works, its WebSocket 
 ## Devices, per-deck controls and self-update
 
 - On connect the page sends `hello` with a stable `device` id (kept in localStorage)
-  and its `kind`. `state.devices` lists `{id, name, deck}`; each page finds itself by id.
+  and its `kind`. `state.devices` lists `{id, name, deck, show, cross}`; each page finds itself by id.
 - At the mixer level with two or more devices, each shows deck `A`, `B` or `both`
   (`assign`, or Settings → Connect on the Mac). `body.oneDeck` / `deckA` / `deckB`
   hide the other channel and the other track's header.
+- With two or more devices, each also **shows** `mixer`, `effects` or `both` (`show`). The
+  lanes and the crossfader move both decks, so only the `cross` device shows them
+  (`AppModel.crossDevice`; `crossHere` moves them). Classes: `noFx`, `noMix`, `noCross`;
+  `midEmpty` when nothing is left in the middle, then `fxBig` lets the effects fill the screen.
 - **Self-update:** `ControlServer` replaces `__TJ_PAGE_VERSION__` in `index.html` with
   a hash of the file as served, and `state.page` carries the current hash. A page whose
   stamp differs reloads itself, but never while a finger is on a control. So a new build

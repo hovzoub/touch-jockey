@@ -14,6 +14,9 @@ public enum Assist: String, CaseIterable, Codable {
     /// The **CUE** buttons (set a cue point and preview from it). Not a crutch but a real
     /// control, held back until the basics are in place so the decks stay simple.
     case cueButtons
+    /// With nothing playing, a track the user picks becomes **track A** on the outgoing deck, and
+    /// TJ cues a track that blends with it (**track B**) on the other deck, both ready to mix.
+    case pickPartner
 }
 
 /// Everything a session is set up with: the ladder levels and the assists that are on.
@@ -79,9 +82,9 @@ public struct GameLevel: Equatable {
                               step("Press **Next phrase** on it: it starts on the next phrase line, silent until you move the lanes", .nextStarted)],
                       practiceTracks: false),
             GameLevel(number: 1, title: "First handoff", guideChapter: "04-first-transition",
-                      ladder: SkillLadder(), assists: helpers, goal: Goal(handoffs: 3, ownFittingPick: false),
+                      ladder: SkillLadder(), assists: helpers.union([.pickPartner]), goal: Goal(handoffs: 3, ownFittingPick: false),
                       intro: "A **handoff** moves the music from one track to the other, band by band, with the three lanes. Bring the highs and mids over first, then swap the bass on a phrase line.",
-                      steps: [step("Load the next track: press **Cue a match**, or pick one from the library", .nextLoaded),
+                      steps: [step("Pick track A from the library: TJ cues a track that blends on the other deck. Or press **Next match**", .nextLoaded),
                               start, highsMids,
                               step("Flick **LOW** across: the bass swap. It lands on the next bar", .bassSwap),
                               finish],

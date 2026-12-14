@@ -45,6 +45,10 @@ public final class MixEngine {
     public private(set) var coach = HandoffCoach()
 
     private var finishScheduled = false
+    /// Bumped to drop a queued finish (see `checkFinish`, `cancelFinish`).
+    private var finishGeneration = 0
+    /// Bumped per deck by each `load`, so only the latest choice loads (an older, slower one is dropped).
+    private var loadGeneration = [0, 0]
     /// SYNC: the incoming deck follows the outgoing deck's tempo and beat. On by default.
     public private(set) var syncOn = true
     /// Decks currently previewing from the cue point while CUE is held.
@@ -66,6 +70,11 @@ public final class MixEngine {
     public static let freeFlickRamp = 0.02
     /// Bumped per band to cancel a free Flick's ramp when the lane is moved again.
     private var rampGeneration: [Band: Int] = [:]
+    /// Level per band carried over from the mixer on a switch to the handoff level (`handOverToLanes`),
+    /// gliding back to full (absent = 1). Read on the timing thread by a snapped Flick.
+    private let laneTrim = Locked<[Band: Double]>([:])
+    /// Bumped to stop the trim's glide.
+    private var trimGeneration = 0
 
     // MARK: Outputs: speakers and headphones
     //
@@ -103,6 +112,9 @@ public final class MixEngine {
     /// First output channel of the headphones (nil = none).
     private var headChannel: Int?
     private var reconfiguring = false
+    /// How far the speakers' sound lags the render, in seconds (see `AudioOutputs.outputLatency`),
+    /// measured on the device the engine last started on.
+    public private(set) var outputLatency: Double = 0
 
     public init() {
         decks = [Deck(name: "A"), Deck(name: "B")]
@@ -140,7 +152,7 @@ public final class MixEngine {
         if Date() < settlingUntil {
             reconfiguring = true
             defer { reconfiguring = false }
-            for i in decks.indices where decks[i].isPlaying { pause(deck: i) }
+            pauseForDeviceSwitch()
             engine.stop()
             wireOutputs()
             try? start()
@@ -155,6 +167,22 @@ public final class MixEngine {
         engine.prepare()
         try engine.start()
         applyRouting()
+        if let id = speakers?.id ?? AudioOutputs.defaultOutput() { outputLatency = AudioOutputs.outputLatency(id) }
+    }
+
+    /// Pauses the playing decks for a device switch, each where it was last **heard**. The player
+    /// runs ahead of the speakers by the output latency, and the switch throws away the sound still
+    /// on its way to the old device, so the rendered position would resume that far on: on AirPlay
+    /// about 2 s, a jump forward. (`outputLatency` is still the old device's here.)
+    private func pauseForDeviceSwitch() {
+        for i in decks.indices where decks[i].isPlaying {
+            let d = decks[i]
+            let heard = d.currentBeat().flatMap { b in
+                d.grid.map { g in max(d.startedFromBeat, b - outputLatency * Double(d.timePitch.rate) / g.secondsPerBeat) }
+            }
+            pause(deck: i)
+            if let heard { d.pausedBeat = heard }
+        }
     }
 
     /// Wires the buses into the router once, at the decks' chain format. They never change with
@@ -223,7 +251,7 @@ public final class MixEngine {
         let spk = sUID.flatMap { u in devs.first { $0.uid == u } }
             ?? AudioOutputs.defaultOutput().flatMap { id in devs.first { $0.id == id } }
         let hp = hUID.flatMap { u in devs.first { $0.uid == u } }
-        for i in decks.indices where decks[i].isPlaying { pause(deck: i) }
+        pauseForDeviceSwitch()
         previewing.removeAll()
         engine.stop()
         if let a = aggregate { AudioOutputs.destroyAggregate(a); aggregate = nil }
@@ -270,20 +298,36 @@ public final class MixEngine {
 
     // MARK: Tracks
 
-    /// Analyses and loads a track into a deck. Analysis runs off the main thread.
-    public func load(url: URL, into deckIndex: Int, completion: @escaping (Result<BeatGrid, Error>) -> Void) {
+    /// Analyses and loads a track into a deck. Analysis runs off the main thread. `stamp`: the size
+    /// and date the library knows the file by, for the analysis cache (see `AnalysisCache.Stamp`).
+    ///
+    /// Call it on the main queue. A later `load` into the same deck wins: if this one finishes after
+    /// it, it leaves the deck alone and completes with `LoadError.superseded`.
+    public func load(url: URL, into deckIndex: Int, stamp: AnalysisCache.Stamp? = nil,
+                     completion: @escaping (Result<BeatGrid, Error>) -> Void) {
+        loadGeneration[deckIndex] += 1
+        let generation = loadGeneration[deckIndex]
         AnalysisPriority.beginForeground()
         DispatchQueue.global(qos: .userInitiated).async {
-            let result = Result { try AnalysisCache.analysis(for: url) }
+            let result = Result { try AnalysisCache.analysis(for: url, stamp: stamp) }
             AnalysisPriority.endForeground()
             DispatchQueue.main.async {
+                guard generation == self.loadGeneration[deckIndex] else {
+                    completion(.failure(LoadError.superseded))
+                    return
+                }
                 switch result {
                 case .success(let analysis):
                     do {
                         let grid = analysis.grid
+                        let interrupts = deckIndex == self.incoming && self.decks[deckIndex].isPlaying
+                        self.cancelBrake(deck: deckIndex)
+                        self.cancelEchoOut(deck: deckIndex)
                         try self.decks[deckIndex].load(url: url, analysis: analysis, in: self.engine)
+                        if interrupts { self.incomingStopped() } else { self.cancelFinish() }
                         if deckIndex == self.incoming { self.incomingStartBeat = nil }
                         self.plannedEntry = nil
+                        self.slideCut = nil
                         // A new track starts at its own tempo, then SYNC matches the waiting
                         // deck to the master straight away, so its BPM shows synced before it plays.
                         self.decks[deckIndex].timePitch.rate = 1
@@ -298,6 +342,11 @@ public final class MixEngine {
         }
     }
 
+    public enum LoadError: Error {
+        /// Another track was loaded into the deck while this one was being analysed.
+        case superseded
+    }
+
     // MARK: Transport
 
     /// Starts the outgoing deck from its first downbeat at its natural tempo.
@@ -308,7 +357,7 @@ public final class MixEngine {
         onChange?()
     }
 
-    /// Starts the incoming deck, synced and phase-aligned, on the outgoing deck's next
+    /// Starts the incoming deck, phase-aligned (and synced, with SYNC on), on the outgoing deck's next
     /// boundary of `every` beats (4 = next bar, 32 = next phrase).
     ///
     /// It starts from where it's parked: its paused position or cue point (bar 1 unless it was
@@ -322,9 +371,14 @@ public final class MixEngine {
     private func startIncoming(host: UInt64, onBeat beat: Double) {
         let inc = decks[incoming], out = decks[outgoing]
         guard !inc.isPlaying, let outBPM = out.playingBPM, let inGrid = inc.grid else { return }
-        baseRatio = outBPM / inGrid.bpm
-        phaseIntegral = 0
-        inc.timePitch.rate = Float(baseRatio)
+        // On the beat either way; matched to the master's tempo only with SYNC on.
+        if syncOn {
+            baseRatio = outBPM / inGrid.bpm
+            phaseIntegral = 0
+            inc.timePitch.rate = Float(baseRatio)
+        } else {
+            inc.timePitch.rate = 1
+        }
         inc.play(fromBeat: max(0, inc.parkedBeat.rounded()), atHostTime: host)
         inc.pausedBeat = nil
         incomingStartBeat = beat
@@ -366,10 +420,12 @@ public final class MixEngine {
     public func swapRoles() {
         guard decks.allSatisfy({ !$0.isPlaying }) else { return }
         coach.cancel()
+        cancelFinish()
         outgoing = incoming
         plannedEntry = nil
+        slideCut = nil
         incomingStartBeat = nil
-        for b in Band.allCases { lanes[b] = laneEnd(forDeck: outgoing); rampGeneration[b, default: 0] += 1 }
+        for b in Band.allCases { lanes[b] = laneEnd(forDeck: outgoing); cancelLaneMoves(b) }
         if mixerMode {
             eq.swapAt(0, 1)
             volumes.swapAt(0, 1)
@@ -377,6 +433,27 @@ public final class MixEngine {
         }
         applyGains()
         onChange?()
+    }
+
+    /// A slide's cut: the incoming track can't come in before `earliestEntry`, so slid earlier
+    /// than that it starts later in its own track. `wanted` is where it was parked before the cut,
+    /// `at` where the cut parked it. Valid only while it's still parked at `at`.
+    private var slideCut: (wanted: Double, at: Double)?
+
+    /// Where a slide of the stopped incoming track starts from: where it's parked, or, if an
+    /// earlier slide cut its start, where it was parked before that cut. So sliding it later
+    /// again gives the cut part back, rather than the track losing its start for good.
+    public var incomingSlideFrom: Double {
+        let parked = decks[incoming].parkedBeat
+        if let c = slideCut, abs(parked - c.at) < 0.01 { return c.wanted }
+        return parked
+    }
+
+    /// Parks the stopped incoming track on `from` during a slide that started from `wanted`,
+    /// remembering the cut when `from` is later (see `incomingSlideFrom`).
+    public func parkIncoming(from: Double, wanted: Double) {
+        if abs(from - decks[incoming].parkedBeat) > 0.01 { seek(deck: incoming, toBeat: from) }
+        slideCut = from > wanted + 0.01 ? (wanted, from) : nil
     }
 
     public func planIncoming(atBeat beat: Double?) {
@@ -408,6 +485,7 @@ public final class MixEngine {
     /// out of time; otherwise it plays at its own tempo too.
     public func play(deck i: Int) {
         let d = decks[i]
+        resetIfEnded(i)
         guard d.grid != nil, !d.isPlaying else { return }
         let from = d.pausedBeat ?? d.cueBeat
         if i == incoming { plannedEntry = nil }
@@ -436,6 +514,7 @@ public final class MixEngine {
     /// its next beat, as PLAY does.
     public func playAll() {
         previewing.removeAll()
+        for i in decks.indices { resetIfEnded(i) }
         let out = decks[outgoing], inc = decks[incoming]
         guard !out.isPlaying, !inc.isPlaying, let og = out.grid, let ig = inc.grid else {
             for i in decks.indices where decks[i].grid != nil && !decks[i].isPlaying { play(deck: i) }
@@ -479,7 +558,7 @@ public final class MixEngine {
         if d.isPlaying {
             d.stop()
             d.pausedBeat = nil
-            if i == incoming { incomingStartBeat = nil }
+            if i == incoming { incomingStartBeat = nil; incomingStopped() }
         } else {
             let pos = d.pausedBeat ?? d.cueBeat
             if abs(pos - d.cueBeat) > 0.05 {
@@ -501,7 +580,7 @@ public final class MixEngine {
         let d = decks[i]
         d.stop()
         d.pausedBeat = nil
-        if i == incoming { incomingStartBeat = nil }
+        if i == incoming { incomingStartBeat = nil; incomingStopped() }
         checkSoloSwap()
         onChange?()
     }
@@ -535,34 +614,59 @@ public final class MixEngine {
         onChange?()
     }
 
-    /// Pause one deck, remembering its position.
+    /// Pause one deck, remembering its position (a deck that played to its end goes back to its cue point).
     public func pause(deck i: Int) {
         let d = decks[i]
         guard d.isPlaying else { return }
-        d.pausedBeat = d.currentBeat()
+        d.pausedBeat = d.hasEnded ? nil : d.currentBeat()
         d.stop()
-        if i == incoming { incomingStartBeat = nil }
+        if i == incoming { incomingStartBeat = nil; incomingStopped() }
         checkSoloSwap()
         onChange?()
     }
 
-    /// Stop one deck and return it to bar 1.
+    /// Stop one deck and return it to its cue point (bar 1 unless one was set).
     public func stop(deck i: Int) {
         let d = decks[i]
+        let wasPlaying = d.isPlaying
         d.stop()
         d.pausedBeat = nil
-        if i == incoming { incomingStartBeat = nil }
+        if i == incoming { incomingStartBeat = nil; if wasPlaying { incomingStopped() } }
         checkSoloSwap()
         onChange?()
+    }
+
+    /// A deck that has played to its end (`Deck.hasEnded`) stops, back on its cue point, so PLAY
+    /// starts it again. Its clock ran on until now for the coach and Auto.
+    private func resetIfEnded(_ i: Int) {
+        let d = decks[i]
+        guard d.hasEnded else { return }
+        d.stop()
+        d.pausedBeat = nil
+        if i == incoming { incomingStartBeat = nil; incomingStopped() }
+    }
+
+    /// The incoming deck stopped (pause, stop, CUE, a new track) while the outgoing one plays: the
+    /// handoff in progress is dropped, unscored, and its queued finish with it, so the outgoing deck
+    /// keeps playing. At the handoff level the lanes glide back to the outgoing deck, so it plays in
+    /// full: on the stopped deck's side, a lane would be silence.
+    private func incomingStopped() {
+        cancelFinish()
+        guard !mixerMode, decks[outgoing].isPlaying else { return }
+        coach.cancel()
+        let home = laneEnd(forDeck: outgoing)
+        for b in Band.allCases where lanes[b] != home { rampLane(b, to: home, over: 0.25) }
     }
 
     public func stopAll() {
         previewing.removeAll()
+        for i in decks.indices { cancelBrake(deck: i) }
         for d in decks { d.stop(); d.pausedBeat = nil }
         incomingStartBeat = nil
-        finishScheduled = false
+        cancelFinish()
         coach.cancel()
         let end = laneEnd(forDeck: outgoing)
+        for b in Band.allCases { cancelLaneMoves(b) }
         lanes = [.low: end, .mid: end, .high: end]
         applyGains()
         onChange?()
@@ -587,6 +691,7 @@ public final class MixEngine {
     public func parkForPractice(phrasesLeft: Int = 4, mixerStart: PracticeMixerStart = .fader) {
         stopAll()
         plannedEntry = nil
+        resetEffects()
         if mixerMode {
             eq = [[.low: 0.5, .mid: 0.5, .high: 0.5], [.low: 0.5, .mid: 0.5, .high: 0.5]]
             switch mixerStart {
@@ -614,8 +719,7 @@ public final class MixEngine {
     /// Moves a lane. Ignored at the **mixer** blend level, where the lanes are bypassed.
     public func setLane(_ band: Band, _ value: Double) {
         guard !mixerMode else { return }
-        rampGeneration[band, default: 0] += 1   // a hand on the lane cancels a free Flick's ramp
-        flickTokens.withLock { $0[band] = nil }  // … and a snapped Flick that hasn't landed yet
+        cancelLaneMoves(band)   // a hand on the lane cancels a Flick that hasn't landed yet
         moveLane(band, value)
     }
 
@@ -642,12 +746,12 @@ public final class MixEngine {
         let gen = rampGeneration[band] ?? 0
         let lead = timing.lead
         let token = flickTokens.withLock { t -> Int in t[band] = gen; return gen }
-        let a = Float(cos(target * .pi / 2)), b = Float(sin(target * .pi / 2))
         let deckA = decks[0], deckB = decks[1]
         atPrecise(hostTime: timing.host, lead: lead) { [weak self] in
             guard let self, self.flickTokens.withLock({ $0[band] == token }) else { return }
-            deckA.setGain(a, band: band)
-            deckB.setGain(b, band: band)
+            let trim = self.laneTrim.withLock { $0[band] ?? 1 }
+            deckA.setGain(Float(cos(target * .pi / 2) * trim), band: band)
+            deckB.setGain(Float(sin(target * .pi / 2) * trim), band: band)
             DispatchQueue.main.async {
                 guard self.rampGeneration[band] == gen else { return }
                 self.moveLane(band, target)
@@ -658,10 +762,18 @@ public final class MixEngine {
     /// The flick each band is waiting to land (its generation). Read on the timing thread.
     private let flickTokens = Locked<[Band: Int]>([:])
 
+    /// Cancels a lane's moves still on their way: a free Flick's ramp, and a snapped Flick whose
+    /// gains are queued on the timing thread for the bar. Anything that puts the lanes somewhere
+    /// new calls it, so a late Flick can't leave the gains disagreeing with the lanes.
+    private func cancelLaneMoves(_ band: Band) {
+        rampGeneration[band, default: 0] += 1
+        flickTokens.withLock { $0[band] = nil }
+    }
+
     /// Moves a lane to `target` in a few steps over `seconds`.
     private func rampLane(_ band: Band, to target: Double, over seconds: Double) {
         let from = lanes[band] ?? 0
-        rampGeneration[band, default: 0] += 1
+        cancelLaneMoves(band)
         let gen = rampGeneration[band]
         let steps = 5
         for k in 1...steps {
@@ -675,7 +787,8 @@ public final class MixEngine {
     /// Back to the last stable mix: everything on the outgoing deck. Ignored at the mixer level.
     public func backToStable() {
         guard !mixerMode else { return }
-        for b in Band.allCases { lanes[b] = laneEnd(forDeck: outgoing); rampGeneration[b, default: 0] += 1 }
+        for b in Band.allCases { lanes[b] = laneEnd(forDeck: outgoing); cancelLaneMoves(b) }
+        cancelFinish()
         coach.cancel()
         applyGains()
         onChange?()
@@ -683,10 +796,13 @@ public final class MixEngine {
 
     private func applyGains() {
         let mixer = mixerMode
+        let trim = laneTrim.withLock { $0 }
         for b in Band.allCases {
             let x = lanes[b] ?? 0
-            // Handoff: the lanes, equal power (A = cos, B = sin). Mixer: the lanes are bypassed.
-            let lane = mixer ? [1.0, 1.0] : [cos(x * .pi / 2), sin(x * .pi / 2)]
+            // Handoff: the lanes, equal power (A = cos, B = sin), at the level carried over from the
+            // mixer (see `handOverToLanes`). Mixer: the lanes are bypassed.
+            let t = trim[b] ?? 1
+            let lane = mixer ? [1.0, 1.0] : [cos(x * .pi / 2) * t, sin(x * .pi / 2) * t]
             for i in 0..<2 {
                 let eqG = mixer ? Self.eqGain(eq[i][b] ?? 0.5) : 1
                 decks[i].setGain(Float(lane[i] * eqG), band: b)
@@ -716,15 +832,18 @@ public final class MixEngine {
     ///   EQ's lowest step (about −29 dB) round to a kill or that step.
     /// - **Mixer → handoff**: each lane is set to the balance between the decks the mixer
     ///   was giving that band (EQ × fader × crossfader), counting only decks that are
-    ///   playing. A lane can only hold equal power, so a band turned down on both decks
-    ///   comes back to full level; the balance between A and B is what's kept. A band that
-    ///   is silent on every playing deck goes to a stopped deck's side, so it stays silent
-    ///   (or to the outgoing side if nothing is playing). Then the mixer resets to neutral.
+    ///   playing. A lane holds only the balance between A and B, so the level the mixer gave
+    ///   that band (both faders down, a band turned down on both decks) carries over as a trim
+    ///   that glides back to full over `trimGlide` seconds: no jump, and the handoff level, which
+    ///   has no level controls, ends up at full. A band that is silent on every playing deck goes
+    ///   to a stopped deck's side (or to the outgoing side if nothing is playing). Then the mixer
+    ///   resets to neutral.
     public func setLadder(_ next: SkillLadder) {
         let wasMixer = mixerMode
         ladder = next
         if wasMixer != mixerMode {
-            for b in Band.allCases { rampGeneration[b, default: 0] += 1 }
+            for b in Band.allCases { cancelLaneMoves(b) }
+            cancelFinish()
             if mixerMode { handOverToMixer() } else { handOverToLanes() }
         }
         applyGains()
@@ -734,27 +853,58 @@ public final class MixEngine {
     }
 
     private func handOverToMixer() {
+        let trim = laneTrim.withLock { t -> [Band: Double] in let old = t; t = [:]; return old }
+        trimGeneration += 1
         for b in Band.allCases {
-            let x = lanes[b] ?? 0
-            eq[0][b] = Self.eqPosition(forGain: cos(x * .pi / 2))
-            eq[1][b] = Self.eqPosition(forGain: sin(x * .pi / 2))
+            let x = lanes[b] ?? 0, t = trim[b] ?? 1
+            eq[0][b] = Self.eqPosition(forGain: cos(x * .pi / 2) * t)
+            eq[1][b] = Self.eqPosition(forGain: sin(x * .pi / 2) * t)
         }
         volumes = [1, 1]
         crossfader = 0.5
+    }
+
+    /// How long the level carried over from the mixer takes to glide back to full (see `setLadder`).
+    public static let trimGlide = 2.0
+
+    /// Glides `laneTrim` from where `handOverToLanes` set it back to 1, in small steps.
+    private func glideTrim() {
+        trimGeneration += 1
+        let gen = trimGeneration
+        let start = laneTrim.withLock { $0 }
+        guard start.values.contains(where: { $0 < 0.999 }) else { laneTrim.withLock { $0 = [:] }; return }
+        let steps = 60
+        for k in 1...steps {
+            DispatchQueue.main.asyncAfter(deadline: .now() + Self.trimGlide * Double(k) / Double(steps)) { [weak self] in
+                guard let self, self.trimGeneration == gen else { return }
+                let f = Double(k) / Double(steps)
+                self.laneTrim.withLock { t in
+                    if k == steps { t = [:] } else { for (b, s) in start { t[b] = s + (1 - s) * f } }
+                }
+                self.applyGains()
+            }
+        }
     }
 
     private func handOverToLanes() {
         let xf = Self.crossfaderGains(crossfader)
         let deckGain = [Self.faderGain(volumes[0]) * xf.a, Self.faderGain(volumes[1]) * xf.b]
         let silentSide = decks.indices.first { !decks[$0].isPlaying } ?? outgoing
+        let anyPlaying = decks.contains { $0.isPlaying }
+        var trim: [Band: Double] = [:]
         for b in Band.allCases {
             let g = (0..<2).map { decks[$0].isPlaying ? Self.eqGain(eq[$0][b] ?? 0.5) * deckGain[$0] : 0 }
             if g[0] + g[1] > 1e-6 {
                 lanes[b] = atan2(g[1], g[0]) / (.pi / 2)
             } else {
-                lanes[b] = laneEnd(forDeck: decks.contains { $0.isPlaying } ? silentSide : outgoing)
+                lanes[b] = laneEnd(forDeck: anyPlaying ? silentSide : outgoing)
             }
+            // The level the lane can't hold. Nothing playing: nothing to carry.
+            let level = min(1, (g[0] * g[0] + g[1] * g[1]).squareRoot())
+            if anyPlaying, level < 0.999 { trim[b] = level }
         }
+        laneTrim.withLock { $0 = trim }
+        glideTrim()
         eq = [[.low: 0.5, .mid: 0.5, .high: 0.5], [.low: 0.5, .mid: 0.5, .high: 0.5]]
         volumes = [1, 1]
         crossfader = 0.5
@@ -774,10 +924,10 @@ public final class MixEngine {
         incomingStartBeat = nil
         plannedEntry = nil
         phaseIntegral = 0
-        finishScheduled = false
+        cancelFinish()
         if !mixerMode {
             coach.cancel()
-            for b in Band.allCases { lanes[b] = laneEnd(forDeck: outgoing); rampGeneration[b, default: 0] += 1 }
+            for b in Band.allCases { lanes[b] = laneEnd(forDeck: outgoing); cancelLaneMoves(b) }
             applyGains()
         }
         return true
@@ -867,10 +1017,15 @@ public final class MixEngine {
               decks[incoming].isPlaying,
               let timing = heardTime(ofNextBoundary: 4) else { return }
         finishScheduled = true
-        // The old track stops as the next bar is heard.
+        finishGeneration += 1
+        let generation = finishGeneration, out = outgoing
+        // The old track stops as the next bar is heard, unless the handoff was called off meanwhile
+        // (`cancelFinish`): the same decks, the incoming one still playing, every lane still over.
         Self.fire(at: timing.host, lead: timing.lead, on: .main) {
+            guard generation == self.finishGeneration else { return }
             self.finishScheduled = false
-            guard !self.mixerMode, self.allOnIncoming else { return }
+            guard !self.mixerMode, self.outgoing == out, self.decks[self.incoming].isPlaying,
+                  self.allOnIncoming else { return }
             self.coachSample()
             let report = self.coach.finish(atBeat: timing.beat)
             // The old track pauses on the bar it stopped at, so its deck shows where it got to
@@ -885,6 +1040,12 @@ public final class MixEngine {
             self.onChange?()
             if let report { self.onHandoffReport?(report) }
         }
+    }
+
+    /// Drops a finish queued by `checkFinish`.
+    private func cancelFinish() {
+        finishGeneration += 1
+        finishScheduled = false
     }
 
     // MARK: Handoff coach
@@ -940,8 +1101,10 @@ public final class MixEngine {
         if checkSoloSwap() { onChange?() }
         checkPlan()
         coachTick()
+        for d in decks where d.echoOn && !d.braking { d.applyEchoTime() }
         let inc = decks[incoming], out = decks[outgoing]
-        guard syncOn, inc.isPlaying, out.isPlaying, incomingStartBeat == nil || (outgoingBeat() ?? 0) >= (incomingStartBeat ?? 0),
+        // A brake changes the rate on purpose: leave both decks alone until it's over.
+        guard syncOn, !inc.braking, !out.braking, inc.isPlaying, out.isPlaying, incomingStartBeat == nil || (outgoingBeat() ?? 0) >= (incomingStartBeat ?? 0),
               let ib = inc.currentBeat(), let ob = out.currentBeat(), ib >= 0 else { return }
         let diff = ob - ib
         let e = diff - diff.rounded()
@@ -983,7 +1146,12 @@ public final class MixEngine {
     /// real one. The output node's timestamps are true: each is when that buffer is heard.
     /// The time-stretcher delays the sound by its own latency, so the bar is heard that much later.
     func heardTime(ofNextBoundary every: Double) -> (host: UInt64, lead: Double, beat: Double)? {
-        let out = decks[outgoing]
+        heardTime(deck: outgoing, ofNextBoundary: every)
+    }
+
+    /// `heardTime(ofNextBoundary:)` on any deck's own beats.
+    func heardTime(deck i: Int, ofNextBoundary every: Double) -> (host: UInt64, lead: Double, beat: Double)? {
+        let out = decks[i]
         guard let g = out.grid, let p = out.position(),
               let o = engine.outputNode.lastRenderTime, o.isHostTimeValid else { return nil }
         let beat = g.beat(atSeconds: p.seconds)
@@ -1010,7 +1178,7 @@ public final class MixEngine {
 
     /// `asyncAfter` lets the system move a timer by up to ~10% of its delay (100+ ms on a bar), so
     /// beat-timed actions use a strict timer source with no leeway instead.
-    private static func fire(at host: UInt64, lead: Double, on queue: DispatchQueue, _ block: @escaping () -> Void) {
+    static func fire(at host: UInt64, lead: Double, on queue: DispatchQueue, _ block: @escaping () -> Void) {
         let now = mach_absolute_time()
         let delay = max(0, (host > now ? AVAudioTime.seconds(forHostTime: host - now) : 0) - lead)
         let timer = DispatchSource.makeTimerSource(flags: .strict, queue: queue)

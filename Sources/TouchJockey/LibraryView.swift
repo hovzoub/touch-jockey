@@ -7,6 +7,7 @@ import TJCore
 struct LibraryView: View {
     @EnvironmentObject var lib: LibraryModel
     @EnvironmentObject var m: AppModel
+    @EnvironmentObject var gs: GetSongsModel
     @FocusState private var searchFocused: Bool
     @State private var selection: String?
     @State private var hovered: String?
@@ -16,11 +17,13 @@ struct LibraryView: View {
     @State private var tableWidth: CGFloat = 900
     /// A crate or tag being named, or a crate about to be deleted.
     @State private var prompt: NamePrompt?
+    /// A track whose details are being edited.
+    @State private var editing: SongDetailsTarget?
 
-    enum SortKey: String, CaseIterable { case title, artist, album, genre, bpm, key, fit, length }
+    enum SortKey: String, CaseIterable { case title, artist, album, genre, bpm, key, fit, length, added }
 
     // Column widths (the text columns share what's left).
-    private let dotW: CGFloat = 16, bpmW: CGFloat = 62, keyW: CGFloat = 52, lenW: CGFloat = 66, deckW: CGFloat = 44, loadW: CGFloat = 64
+    private let dotW: CGFloat = 16, bpmW: CGFloat = 62, keyW: CGFloat = 52, lenW: CGFloat = 66, addedW: CGFloat = 70, deckW: CGFloat = 44, loadW: CGFloat = 64
     /// The library colours tempo and key against the playing track (an assist the game takes away at level 4).
     private var hints: Bool { m.has(.libraryHints) }
     /// The Fit column, only while hints are on.
@@ -29,7 +32,7 @@ struct LibraryView: View {
 
     /// Title, artist, album, genre and tags split what's left after the fixed columns.
     private var textWidths: (title: CGFloat, artist: CGFloat, album: CGFloat, genre: CGFloat, tags: CGFloat) {
-        let fixed = dotW + bpmW + keyW + fitW + lenW + deckW + loadW + gap * (hints ? 12 : 11) + 16
+        let fixed = dotW + bpmW + keyW + fitW + lenW + addedW + deckW + loadW + gap * (hints ? 13 : 12) + 16
         let flex = max(250, tableWidth - fixed)
         return (flex * 0.30, flex * 0.21, flex * 0.17, flex * 0.12, flex * 0.20)
     }
@@ -54,6 +57,7 @@ struct LibraryView: View {
         // ⌘F jumps to the search field.
         .background(Button("") { searchFocused = true }.keyboardShortcut("f").opacity(0))
         .sheet(item: $prompt) { p in NamePromptView(prompt: p) }
+        .sheet(item: $editing) { t in SongDetailsView(target: t).environmentObject(lib) }
     }
 
     // MARK: Header: title, search, Recent/All, status
@@ -78,6 +82,10 @@ struct LibraryView: View {
             HStack(spacing: 6) {
                 Button("Recent (\(lib.recents.count))") { lib.source = .recent }
                     .tjButton(TJ.lav, filled: lib.source == .recent)
+                    .tip("**Recent**: the tracks you loaded onto a deck lately, last one first.")
+                Button("New (\(lib.newTracks.count))") { lib.showNew() }
+                    .tjButton(TJ.lav, filled: lib.source == .added)
+                    .tip("**New**: tracks added to your music folder in the last \(LibraryModel.newDays) days, newest first.\n\nClicking it looks in the folder again, so songs that just arrived show up.")
                 Button("All (\(lib.tracks.count))") { lib.source = .all }
                     .tjButton(TJ.lav, filled: lib.source == .all)
                 Button { cratesMenu() } label: {
@@ -88,7 +96,7 @@ struct LibraryView: View {
                     .frame(maxWidth: 190)
                 }
                 .tjButton(TJ.lav, filled: lib.selectedCrate != nil)
-                .tip("**Crates**: your own lists of tracks, such as one for a set you're planning or for a mood. A track can be in several.\n\nClick to show one crate, or to make, rename or delete one.\n\nTo add a track, **right-click** it and choose **Add to crate**.")
+                .tip("**Crates**: your own lists of tracks, such as one for a set you're planning or for a mood. A track can be in several.\n\nClick to show one crate, or to make, rename or delete one.\n\nTo add a track, **right-click** it: the song editor has its crates. A loaded track's deck card has a **Crate** button too.")
                 Button { tagsMenu() } label: {
                     HStack(spacing: 4) {
                         Text(lib.tagFilter.map { "Tag: \($0)" } ?? "Tags").lineLimit(1)
@@ -97,15 +105,24 @@ struct LibraryView: View {
                     .frame(maxWidth: 150)
                 }
                 .tjButton(TJ.mint, filled: lib.tagFilter != nil)
-                .tip("**Tags**: short labels on tracks, such as where they fit in a night (**Warm-up**, **Peak**) or whether they have a **Vocal**.\n\nClick to show only the tracks with one tag, within the list you're viewing.\n\nTo tag a track, **right-click** it and choose **Tags**, or click **Tag** on the deck it's loaded on.")
+                .tip("**Tags**: short labels on tracks, such as where they fit in a night (**Warm-up**, **Peak**) or whether they have a **Vocal**.\n\nClick to show only the tracks with one tag, within the list you're viewing.\n\nTo tag a track, **right-click** it (the song editor has its tags), or click **Tag** on the deck it's loaded on.")
             }
             Spacer()
             Text(status).font(.tj(11)).foregroundColor(TJ.mute).lineLimit(1)
+            Button { gs.toggle() } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: "arrow.down.circle").font(.tj(11, weight: .bold))
+                    Text("Get songs")
+                }
+            }
+            .tjButton(TJ.mint, filled: gs.open)
+            .tip("**Get songs** you don't have yet: search YouTube Music and SoundCloud, or go through what you Shazamed, and download them into the library.")
         }
     }
 
     private var status: String {
         if lib.scanning { return "Scanning… \(lib.scanned) files" }
+        if lib.online == false, let host = lib.remote?.host { return "\(host) can't be reached: only tracks on this Mac play" }
         if lib.analysing > 0 { return "\(lib.tracks.count) tracks · finding BPM, \(lib.analysing) left" }
         return "\(lib.visible.count) shown · double-click loads into deck \(m.decks[m.incomingForLoading].name)"
     }
@@ -125,9 +142,9 @@ struct LibraryView: View {
 
                 **Genre** comes from the file's own tag, so it's often broad: "House" covers everything from melodic techno to tech house.
 
-                **Crates** are your own lists of tracks, for a set or a mood. **Tags** are short labels such as **Warm-up**, **Peak** or **Vocal**. Right-click a track to add it to a crate or tag it; the **Crates** and **Tags** buttons show one crate or one tag.
+                **Crates** are your own lists of tracks, for a set or a mood. **Tags** are short labels such as **Warm-up**, **Peak** or **Vocal**. **Right-click** a track to edit it: its title, artist, album, genre, crates and tags. The **Crates** and **Tags** buttons show one crate or one tag.
 
-                **Recent** lists the tracks you loaded lately. **Search** looks in titles, artists, albums, genres and tags. **⌘F** jumps to it.
+                **Recent** lists the tracks you loaded lately. **New** lists the tracks added to your music folder in the last \(LibraryModel.newDays) days, newest first; the **Added** column shows when. **Search** looks in titles, artists, albums, genres and tags. **⌘F** jumps to it.
 
                 **Folder**: change it, or rescan it, in **Settings** (**⌘,**).
                 """
@@ -150,7 +167,7 @@ struct LibraryView: View {
 
                 **Crates** and **Tags**: right-click a track to add it to a crate or tag it; the buttons show one crate or one tag.
 
-                **Recent** lists the tracks you loaded lately. **⌘F** jumps to search.
+                **Recent** lists the tracks you loaded lately. **New** lists the ones added to your music folder in the last \(LibraryModel.newDays) days. **⌘F** jumps to search.
                 """
 
     // MARK: Columns
@@ -170,6 +187,7 @@ struct LibraryView: View {
                 sortHeader("Key", .key).frame(width: keyW, alignment: .trailing)
             if hints { sortHeader("Fit", .fit).frame(width: fitW, alignment: .trailing) }
             sortHeader("Length", .length).frame(width: lenW, alignment: .trailing)
+            sortHeader("Added", .added).frame(width: addedW, alignment: .trailing)
             Text("DECK").font(.tj(10.5, weight: .bold)).tracking(1).lineLimit(1).fixedSize().foregroundColor(TJ.mute).frame(width: deckW)
             }
             Color.clear.frame(width: loadW, height: 1)
@@ -180,7 +198,8 @@ struct LibraryView: View {
 
     private func sortHeader(_ title: String, _ key: SortKey) -> some View {
         Button {
-            if sortKey == key { ascending.toggle() } else { sortKey = key; ascending = key != .fit ? true : true }
+            // Added starts newest first; the rest start ascending.
+            if sortKey == key { ascending.toggle() } else { sortKey = key; ascending = key != .added }
         } label: {
             HStack(spacing: 3) {
                 Text(title.uppercased()).font(.tj(10.5, weight: .bold)).tracking(1).lineLimit(1).fixedSize()
@@ -207,6 +226,7 @@ struct LibraryView: View {
             case .key: return MusicalKey.sortIndex(a.key) < MusicalKey.sortIndex(b.key)
             case .fit: return (fitRatio(a.bpm) ?? .infinity) < (fitRatio(b.bpm) ?? .infinity)
             case .length: return a.duration < b.duration
+            case .added: return (a.added ?? .distantPast) < (b.added ?? .distantPast)
             }
         }
         return base.sorted { ascending ? cmp($0, $1) : cmp($1, $0) }
@@ -236,6 +256,7 @@ struct LibraryView: View {
             Spacer(minLength: 0)
         }
         .padding(.horizontal, 8).padding(.vertical, 4)
+        .opacity(lib.isAvailable(t) ? 1 : 0.4)
         .background(selected ? Color.white.opacity(0.08) : isHovered ? Color.white.opacity(0.04) : Color.clear)
         .overlay(RoundedRectangle(cornerRadius: 6).stroke(selected ? TJ.mint : .clear, lineWidth: 1.5))
         .clipShape(RoundedRectangle(cornerRadius: 6))
@@ -244,7 +265,7 @@ struct LibraryView: View {
         .pointingHandCursor()
         .onTapGesture(count: 2) { m.load(t.url, into: m.incomingForLoading) }
         .onTapGesture { selection = t.path }
-        .contextMenu { trackMenu(t) }
+        .onRightClick { selection = t.path; editing = SongDetailsTarget(path: t.path) }
     }
 
     private var emptyText: String {
@@ -253,6 +274,7 @@ struct LibraryView: View {
         if let tag = lib.tagFilter { return "No tracks here are tagged \(tag). Right-click a track to tag it." }
         switch lib.source {
         case .recent: return "Tracks you load show up here."
+        case .added: return "Nothing added to your music folder in the last \(LibraryModel.newDays) days."
         case .crate: return "This crate is empty. Right-click a track in All to add it."
         case .all: return "No tracks match."
         }
@@ -281,38 +303,6 @@ struct LibraryView: View {
     }
 
     // MARK: Crates and tags
-
-    /// Right-click on a track.
-    @ViewBuilder private func trackMenu(_ t: LibraryTrack) -> some View {
-        Menu("Add to crate") {
-            ForEach(lib.crates.crates) { c in
-                Toggle(c.name, isOn: Binding(get: { lib.crates.contains(c.id, t.path) },
-                                             set: { _ in lib.editCrates { $0.toggle(t.path, in: c.id) } }))
-            }
-            if !lib.crates.crates.isEmpty { Divider() }
-            Button("New crate…") {
-                prompt = NamePrompt(title: "New crate", action: "Create", placeholder: "Sunset set") { name in
-                    lib.editCrates { if let id = $0.makeCrate(named: name) { $0.add(t.path, to: id) } }
-                }
-            }
-        }
-        Menu("Tags") {
-            ForEach(lib.crates.allTags, id: \.self) { tag in
-                Toggle(tag, isOn: Binding(get: { lib.crates.has(t.path, tag: tag) },
-                                          set: { _ in lib.editCrates { $0.toggleTag(t.path, tag) } }))
-            }
-            Divider()
-            Button("New tag…") {
-                prompt = NamePrompt(title: "New tag", action: "Add", placeholder: "Melodic") { name in
-                    lib.editCrates { $0.tag(t.path, name) }
-                }
-            }
-        }
-        if let c = lib.selectedCrate {
-            Divider()
-            Button("Remove from \(c.name)") { lib.editCrates { $0.remove(t.path, from: c.id) } }
-        }
-    }
 
     /// The Crates button: show a crate, make one, or rename or delete the one shown.
     private func cratesMenu() {
@@ -372,7 +362,21 @@ struct LibraryView: View {
         }
         Text(duration(t.duration)).font(.tj(12)).monospacedDigit().foregroundColor(TJ.mute)
             .frame(width: lenW, alignment: .trailing)
+        Text(addedText(t.added)).font(.tj(12)).monospacedDigit().foregroundColor(TJ.mute).lineLimit(1)
+            .frame(width: addedW, alignment: .trailing)
     }
+
+    /// "Today", "Yesterday", "Dec 3", or "Mar 2024" for anything older than this year.
+    private func addedText(_ date: Date?) -> String {
+        guard let date else { return "" }
+        let cal = Calendar.current
+        if cal.isDateInToday(date) { return "Today" }
+        if cal.isDateInYesterday(date) { return "Yesterday" }
+        return (cal.isDate(date, equalTo: Date(), toGranularity: .year) ? Self.dayFormat : Self.monthFormat).string(from: date)
+    }
+
+    private static let dayFormat: DateFormatter = { let f = DateFormatter(); f.setLocalizedDateFormatFromTemplate("MMMd"); return f }()
+    private static let monthFormat: DateFormatter = { let f = DateFormatter(); f.setLocalizedDateFormatFromTemplate("MMMyyyy"); return f }()
 
     /// Which deck the track is on, and the load buttons.
     @ViewBuilder private func deckCells(_ t: LibraryTrack, showLoad: Bool) -> some View {
@@ -380,15 +384,27 @@ struct LibraryView: View {
             if let i = m.loadedPaths.firstIndex(of: t.path) {
                 Text(i == 0 ? "A" : "B").font(.tj(10, weight: .heavy)).foregroundColor(.black)
                     .frame(width: 18, height: 18).background(TJ.deck(i)).clipShape(RoundedRectangle(cornerRadius: 4))
+            } else if let f = lib.fetching[t.path] {
+                ProgressView(value: f).progressViewStyle(.circular).controlSize(.mini)
+                    .tip("**Downloading** from \(lib.remote?.host ?? "the music server"): \(Int(f * 100))%")
+            } else if !lib.isLocal(t) {
+                Image(systemName: lib.isAvailable(t) ? "icloud" : "icloud.slash")
+                    .font(.system(size: 11)).foregroundColor(TJ.mute)
+                    .tip(lib.isAvailable(t)
+                         ? "**On \(lib.remote?.host ?? "the music server")**: not on this Mac yet. Loading it downloads it first, which takes a few seconds."
+                         : "**Not on this Mac**, and \(lib.remote?.host ?? "the music server") can't be reached, so it can't play right now.")
             }
         }
         .frame(width: deckW)
+        // The load buttons are always laid out and only faded in, so a row doesn't grow
+        // taller (and "pop") when it's hovered: the buttons are taller than the text.
         HStack(spacing: 6) {
-            if showLoad {
-                deckButton(t, 0)
-                deckButton(t, 1)
-            }
+            deckButton(t, 0)
+            deckButton(t, 1)
         }
+        .opacity(showLoad ? 1 : 0)
+        .allowsHitTesting(showLoad)
+        .accessibilityHidden(!showLoad)
         .frame(width: loadW)
     }
 
@@ -451,14 +467,9 @@ struct DeckTagButton: View {
     var body: some View {
         let tags = lib.crates.tags(of: path)
         Button { menu() } label: {
-            HStack(spacing: 4) {
-                Image(systemName: "tag").font(.tj(10, weight: .semibold))
-                Text(tags.isEmpty ? "Tag" : tags.joined(separator: " · ")).lineLimit(1)
-                Image(systemName: "chevron.down").font(.tj(8.5, weight: .bold))
-            }
-            .frame(maxWidth: 170)
+            DeckChipLabel(icon: "tag", text: tags.isEmpty ? "Tag" : tags.joined(separator: " · "))
         }
-        .tjButton(color, filled: !tags.isEmpty)
+        .tjButton(color, filled: !tags.isEmpty, compact: true)
         .tip("**Tags** for this track, such as **Warm-up**, **Peak** or **Vocal**. Click to add or remove one.\n\nThe library's **Tags** button shows only the tracks with a tag.")
         .sheet(item: $prompt) { p in NamePromptView(prompt: p) }
     }
@@ -474,6 +485,54 @@ struct DeckTagButton: View {
             }
         })
         PopMenu.show(items)
+    }
+}
+
+/// The crates the track on a deck is in, as a button on its card beside its tags: click to put
+/// it in a crate or take it out (it can be in several), or to make a new crate for it.
+struct DeckCrateButton: View {
+    @EnvironmentObject var lib: LibraryModel
+    let path: String
+    let color: Color
+    @State private var prompt: NamePrompt?
+
+    var body: some View {
+        let names = lib.crates.crates.filter { lib.crates.contains($0.id, path) }.map(\.name)
+        Button { menu() } label: {
+            DeckChipLabel(icon: "shippingbox", text: names.isEmpty ? "Crate" : names.joined(separator: " · "))
+        }
+        .tjButton(color, filled: !names.isEmpty, compact: true)
+        .tip("**Crates** this track is in: your own playlists, such as a set or a night. A track can be in several. Click to add it to one or take it out, or to make a new crate.\n\nThe library's **Crates** button shows a crate's tracks.")
+        .sheet(item: $prompt) { p in NamePromptView(prompt: p) }
+    }
+
+    private func menu() {
+        var items = lib.crates.crates.map { c in
+            PopMenu.Item(title: c.name, checked: lib.crates.contains(c.id, path)) { lib.editCrates { $0.toggle(path, in: c.id) } }
+        }
+        if !items.isEmpty { items.append(.separator) }
+        items.append(PopMenu.Item(title: "New crate…") {
+            prompt = NamePrompt(title: "New crate", action: "Add", placeholder: "Friday warm-up") { name in
+                // makeCrate returns the crate that already has this name, if there is one.
+                lib.editCrates { c in if let id = c.makeCrate(named: name) { c.add(path, to: id) } }
+            }
+        })
+        PopMenu.show(items)
+    }
+}
+
+/// The label of a deck card's Tag or Crate button: icon, names (or the button's name), and a menu arrow.
+private struct DeckChipLabel: View {
+    let icon: String
+    let text: String
+
+    var body: some View {
+        HStack(spacing: 3) {
+            Image(systemName: icon).font(.tj(9, weight: .semibold))
+            Text(text).lineLimit(1)
+            Image(systemName: "chevron.down").font(.tj(7.5, weight: .bold))
+        }
+        .frame(maxWidth: 150, alignment: .leading)
     }
 }
 
@@ -529,40 +588,5 @@ private struct NamePromptView: View {
         guard prompt.message != nil || !name.trimmingCharacters(in: .whitespaces).isEmpty else { return }
         prompt.done(name)
         dismiss()
-    }
-}
-
-/// A native pop-up menu at the pointer, for the app's own buttons (a SwiftUI `Menu` can't take their look).
-enum PopMenu {
-    struct Item {
-        var title: String
-        var checked = false
-        /// Nil makes it a greyed-out hint.
-        var action: (() -> Void)? = nil
-        static let separator = Item(title: "-")
-    }
-
-    static func show(_ items: [Item]) {
-        let menu = NSMenu()
-        menu.autoenablesItems = false
-        for i in items {
-            if i.title == "-", i.action == nil { menu.addItem(.separator()); continue }
-            let mi = ActionItem(title: i.title, run: i.action)
-            mi.state = i.checked ? .on : .off
-            mi.isEnabled = i.action != nil
-            menu.addItem(mi)
-        }
-        menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
-    }
-
-    private final class ActionItem: NSMenuItem {
-        let run: (() -> Void)?
-        init(title: String, run: (() -> Void)?) {
-            self.run = run
-            super.init(title: title, action: #selector(fire), keyEquivalent: "")
-            target = self
-        }
-        required init(coder: NSCoder) { fatalError("not used") }
-        @objc private func fire() { run?() }
     }
 }

@@ -8,6 +8,15 @@ import TJCore
 /// UserDefaults keys for the settings window. Text size (`UIScale.key`), help icons
 /// (`infoTipsKey`) and the library folder (`LibraryModel`) keep their own keys.
 enum SettingsKey {
+    /// The genres Auto keeps to (its vibe), empty for any.
+    static let autoGenres = "autoGenres"
+    /// Each phone's choices, by its device id, kept across launches: its deck (`DeckAssignment`),
+    /// what it shows (`SurfaceShow`), and the device the user put the lanes and crossfader on.
+    static let deviceDecks = "surfaceDeviceDecks"
+    static let deviceShows = "surfaceDeviceShows"
+    static let crossDevice = "surfaceCrossDevice"
+    /// Split the mixer across two devices, one per deck (`AppModel.splitMixer`).
+    static let splitMixer = "splitMixerAcrossDevices"
     /// Whether SYNC is on when the app starts. The SYNC button still changes it for the session.
     static let syncOnByDefault = "syncOnByDefault"
     /// Stop the display and the Mac from sleeping while a deck plays.
@@ -88,6 +97,12 @@ struct SettingsView: View {
     @AppStorage(infoTipsKey) private var showInfoTips = true
     @AppStorage(SettingsKey.syncOnByDefault) private var syncOnByDefault = true
     @AppStorage(SettingsKey.keepAwake) private var keepAwake = true
+    @AppStorage(LibraryModel.remoteOnKey) private var remoteOn = false
+    @AppStorage(LibraryModel.remoteHostKey) private var remoteHost = ""
+    @AppStorage(LibraryModel.remoteRootKey) private var remoteRoot = ""
+    @AppStorage(LibraryModel.cacheCapKey) private var cacheCapGB = 0.0
+    @AppStorage(GetSongsModel.hotripFolderKey) private var hotripFolder = "~/code/hotrip"
+    @AppStorage(GetSongsModel.serverFolderKey) private var getSongsFolder = "HotRip"
     @State private var copied = false
 
     private var s: CGFloat { UIScale.current }
@@ -121,7 +136,7 @@ struct SettingsView: View {
             }
             .padding(.horizontal, 16).padding(.vertical, 12)
         }
-        .frame(width: 700 * s, height: 450 * s)
+        .frame(width: 760 * s, height: 500 * s)
         // Esc closes too.
         .background(Button("") { m.showSettings = false }.keyboardShortcut(.cancelAction).opacity(0))
         .modalStyle(TJ.sky)
@@ -191,6 +206,8 @@ struct SettingsView: View {
             **Text size** scales every label and button in Touch Jockey.
 
             **Help icons** are these little ⓘ symbols. Turn them off once you know your way around; the **tooltips** on buttons stay.
+
+            **Waveform colours**: one colour per deck, or coloured by frequency like club DJ software. It changes only how the timeline looks, never the sound, and it's the same in Game mode and Free practice.
             """
         case .library: return """
             **Library folder**: Touch Jockey shows every track in this folder and its subfolders.
@@ -213,7 +230,17 @@ struct SettingsView: View {
         }
     }
 
+    /// The QR code and the steps side by side, then (with two or more devices) one block per
+    /// device across the whole width, so its buttons never run off the right edge.
     private var connect: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            connectSteps
+            splitToggle
+            if m.devices.count >= 2 { deckPickers }
+        }
+    }
+
+    private var connectSteps: some View {
         HStack(alignment: .top, spacing: 20) {
             Group {
                 if let url = m.connectURL, let qr = qrImage(url) {
@@ -230,7 +257,8 @@ struct SettingsView: View {
             VStack(alignment: .leading, spacing: 12) {
                 if let url = m.connectURL {
                     HStack(spacing: 8) {
-                        Text(url).font(.tj(17, weight: .semibold)).textSelection(.enabled).lineLimit(1)
+                        Text(url).font(.tj(17, weight: .semibold)).textSelection(.enabled)
+                            .lineLimit(1).truncationMode(.middle).layoutPriority(-1)
                         Button(copied ? "Copied" : "Copy") {
                             NSPasteboard.general.clearContents()
                             NSPasteboard.general.setString(url, forType: .string)
@@ -239,9 +267,11 @@ struct SettingsView: View {
                         .tjButton(TJ.mint)
                     }
                     if let ip = m.connectIPURL {
-                        HStack(spacing: 4) {
+                        VStack(alignment: .leading, spacing: 2) {
                             Text("Can't find it by name? Use the number address:").font(.tj(12)).foregroundColor(TJ.mute)
-                            Text(ip).font(.tj(12, weight: .semibold)).foregroundColor(TJ.mute).textSelection(.enabled).lineLimit(1)
+                                .fixedSize(horizontal: false, vertical: true)
+                            Text(ip).font(.tj(12, weight: .semibold)).foregroundColor(TJ.mute).textSelection(.enabled)
+                                .lineLimit(1).truncationMode(.middle)
                         }
                         .tip("**Number address**: this Mac's IP address on the network. Use it only where the name doesn't work. A home-screen app added from it stops working when the Mac's IP changes.")
                     }
@@ -278,33 +308,77 @@ struct SettingsView: View {
                     .font(.tj(13, weight: .semibold)).monospacedDigit()
                     .foregroundColor(m.surfaces > 0 ? TJ.mint : TJ.mute)
                     .tip("**Connected**: how many phones and tablets have the touch surface open right now.")
-                if m.ladder[.blend] == .mixer, m.devices.count >= 2 { deckPickers }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    /// Split the mixer into two: one device per deck.
+    private var splitToggle: some View {
+        row("Split the mixer") {
+            Toggle("Split the mixer", isOn: $m.splitMixer).labelsHidden()
+                .toggleStyle(.switch).tint(TJ.gold)
+                .tip("""
+                    **Split the mixer** across two phones or tablets: one controls **deck A**, the other **deck B**. Each shows its deck's channel and effects across the whole screen, like the two halves of a DJ mixer.
+
+                    The first two devices to connect get A and B. Off, every device controls both decks. You can still change each device's deck below, or on the device in its gear menu.
+                    """)
+            if m.splitMixer && m.devices.count < 2 {
+                Text("Connect a second device to split.").font(.tj(12)).foregroundColor(TJ.mute)
             }
         }
     }
 
-    /// One row per connected surface: which deck's mixer controls it shows.
+    /// One row per connected surface: which deck it controls, what it shows, and which one has
+    /// the controls that move both decks at once (the lanes or the crossfader).
     private var deckPickers: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        let crossName = m.mix.ladder.blend == .mixer ? "Crossfader" : "Lanes"
+        return VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
-                Text("Mixer controls").font(.tj(13, weight: .semibold))
+                Text("Each device").font(.tj(13, weight: .semibold))
                 InfoTip("""
-                    **Mixer controls per device**: give each phone one deck, and its channel gets the whole screen. **A + B** shows both channels on that device.
+                    **Each device** can show different controls, so two phones work as one bigger controller.
 
-                    The **crossfader** shows on every device. You can also choose on the phone itself, under the crossfader on the mixer screen.
+                    - **Deck**: which deck it controls. It shows that deck's **effects**, and on the mixer, its **channel** across the whole screen. **A + B** shows both decks.
+                    - **Shows**: its deck's **Mixer** channel, its **Effects**, or **Both**. **All** makes it the whole controller (for a big iPad): both decks' PLAY, SYNC, Next bar / phrase and match buttons, the lanes or the mixer, and both decks' effects.
+                    - **\(crossName)**: the controls that move both decks at once show on **one device only**. Click to move them to another.
+
+                    You can also choose on the phone itself, in its gear menu.
                     """)
             }
+            // Two lines per device: its name and the cross controls, then its deck and what it shows.
             ForEach(m.devices) { d in
-                HStack(spacing: 10) {
-                    Image(systemName: d.name.hasPrefix("iPad") ? "ipad" : "iphone").foregroundColor(TJ.mute)
-                    Text(d.name).font(.tj(12.5)).frame(width: 110 * s, alignment: .leading).lineLimit(1)
-                    HStack(spacing: 4) {
-                        ForEach(DeckAssignment.allCases, id: \.self) { a in
-                            let color = a == .a ? TJ.a : a == .b ? TJ.b : TJ.gold
-                            Button(a.label) { m.assign(d.id, a) }.tjButton(color, filled: d.deck == a)
-                        }
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 10) {
+                        Image(systemName: d.name.hasPrefix("iPad") ? "ipad" : "iphone").foregroundColor(TJ.mute)
+                        Text(d.name).font(.tj(12.5, weight: .semibold)).lineLimit(1)
+                        Spacer(minLength: 8)
+                        let here = m.crossDevice == d.id
+                        Button(crossName) { m.putCrossControls(on: d.id) }
+                            .tjButton(TJ.gold, filled: here)
+                            .fixedSize()
+                            .tip(here ? "**\(crossName)** show on this device." : "**\(crossName)**: move them to this device. The other devices drop them.")
                     }
+                    HStack(spacing: 14) {
+                        HStack(spacing: 4) {
+                            Text("Deck").font(.tj(11.5)).foregroundColor(TJ.mute)
+                            ForEach(DeckAssignment.allCases, id: \.self) { a in
+                                let color = a == .a ? TJ.a : a == .b ? TJ.b : TJ.gold
+                                Button(a.label) { m.assign(d.id, a) }.tjButton(color, filled: d.deck == a).fixedSize()
+                            }
+                        }
+                        HStack(spacing: 4) {
+                            Text("Shows").font(.tj(11.5)).foregroundColor(TJ.mute)
+                            ForEach(SurfaceShow.allCases, id: \.self) { v in
+                                Button(v.label) { m.setShow(d.id, v) }.tjButton(TJ.sky, filled: d.show == v).fixedSize()
+                            }
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.leading, 28 * s)
                 }
+                .padding(10)
+                .background(RoundedRectangle(cornerRadius: 8).fill(Color.white.opacity(0.04)))
             }
         }
         .padding(.top, 4)
@@ -370,11 +444,6 @@ struct SettingsView: View {
                     }
                 }
             }
-            // A display choice, not a skill: the same in both modes.
-            VStack(alignment: .leading, spacing: 6) {
-                Text(Technique.waveform.title).font(.tj(13, weight: .semibold))
-                ForEach(Technique.waveform.levels, id: \.self) { level in levelRow(level) }
-            }
         }
     }
 
@@ -428,15 +497,20 @@ struct SettingsView: View {
         }
     }
 
-    /// One rung of a ladder (Free practice, or the waveform style): click to move to it.
-    /// The current level is highlighted. Nothing is locked here.
-    private func levelRow(_ level: SkillLevel) -> some View {
+    /// One rung of a ladder (Free practice), or one waveform style in Display: click to move to it.
+    /// The current one is highlighted. Nothing is locked here. `numbered: false` shows a tick
+    /// instead of the rung number, for choices that are preferences rather than steps up.
+    private func levelRow(_ level: SkillLevel, color: Color = SettingsSection.skills.color,
+                          numbered: Bool = true) -> some View {
         let on = m.ladder[level.technique] == level
-        let color = SettingsSection.skills.color
         return HStack(spacing: 8) {
             Button { m.setFreeLevel(level) } label: {
                 HStack(spacing: 10) {
-                    Text("\(level.rung + 1)").font(.tj(11, weight: .heavy))
+                    Group {
+                        if numbered { Text("\(level.rung + 1)").font(.tj(11, weight: .heavy)) }
+                        else if on { Image(systemName: "checkmark").font(.tj(10, weight: .heavy)) }
+                        else { Color.clear }
+                    }
                     .foregroundColor(on ? .black : color)
                         .frame(width: 20 * s, height: 20 * s)
                         .background(RoundedRectangle(cornerRadius: 4).fill(on ? color : .clear))
@@ -488,6 +562,14 @@ struct SettingsView: View {
                     .toggleStyle(.switch).tint(TJ.sky)
                     .tip("**Show help icons**: the gold ⓘ symbols that explain each part of the window.\n\nAlso in **View → Show Help Icons**.")
             }
+            // Stored on the skill ladder (`Progression.waveform`), but it's a display choice,
+            // not a skill: nothing locks it and it's the same in Game mode and Free practice.
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Waveform colours").font(.tj(13, weight: .semibold))
+                ForEach(Technique.waveform.levels, id: \.self) { level in
+                    levelRow(level, color: SettingsSection.display.color, numbered: false)
+                }
+            }
         }
     }
 
@@ -510,6 +592,15 @@ struct SettingsView: View {
                 Text(libraryStatus).font(.tj(12.5)).foregroundColor(TJ.mute).monospacedDigit()
                     .tip("**Tracks**: how many audio files the library found, and how many still need their BPM.")
             }
+            musicServer
+            row("Get songs") {
+                TextField("~/code/hotrip", text: $hotripFolder).textFieldStyle(.roundedBorder).frame(width: 260 * s)
+                    .tip("**HotRip folder**: where the HotRip downloader is on this Mac. **Get songs** (in the library) starts it from here, and picks up finished songs from its **data/library** folder.")
+            }
+            row("New songs in") {
+                TextField("HotRip", text: $getSongsFolder).textFieldStyle(.roundedBorder).frame(width: 160 * s)
+                    .tip("**New songs in**: the folder that songs from **Get songs** go into, inside the music server's folder (and its copy on this Mac), or inside the library folder without a server.")
+            }
             row("Analysis") {
                 Button { lib.reanalyseAll() } label: { Label("Re-analyse all tracks", systemImage: "waveform") }
                     .tjButton(TJ.gold).disabled(lib.scanning)
@@ -519,6 +610,64 @@ struct SettingsView: View {
                         Use it after an update that improves beat detection. It runs in the background and can take a while for a big library.
                         """)
             }
+        }
+    }
+
+    /// The remote source: a music folder on another machine, reached over SSH (see `RemoteSource`).
+    @ViewBuilder private var musicServer: some View {
+        row("Music server") {
+            Toggle("Music server", isOn: $remoteOn).labelsHidden()
+                .toggleStyle(.switch).tint(TJ.lav)
+                .onChange(of: remoteOn) { _ in lib.reconnect() }
+                .tip("""
+                    **Music server**: keep your music on another computer and play it from there. The library lists every track on it; a track's audio is downloaded when you load it, and kept on this Mac up to the **space** you allow.
+
+                    It connects with **SSH**, using your SSH keys (no password prompts).
+                    """)
+        }
+        if remoteOn {
+            row("SSH host") {
+                TextField("serenity-remote", text: $remoteHost).textFieldStyle(.roundedBorder).frame(width: 200 * s)
+                    .onSubmit { lib.reconnect() }
+                    .tip("**SSH host**: the computer's name in your SSH config (`~/.ssh/config`), or `user@address`.")
+            }
+            row("Folder there") {
+                TextField("/srv/music", text: $remoteRoot).textFieldStyle(.roundedBorder).frame(width: 260 * s)
+                    .onSubmit { lib.reconnect() }
+                    .tip("**Folder there**: where the music is on that computer. Subfolders are included.")
+                Button { lib.reconnect() } label: { Label("Connect", systemImage: "network") }
+                    .tjButton(TJ.lav).disabled(lib.scanning)
+                    .tip("**Connect**: list the music on the server again.")
+            }
+            row("Status") {
+                Text(serverStatus).font(.tj(12.5)).foregroundColor(lib.online == false ? TJ.b : TJ.mute).monospacedDigit()
+                    .tip("**Status**: whether the server answers, and how much of its music is on this Mac.\n\nWhile it can't be reached, only the tracks on this Mac play; the rest are greyed out.")
+            }
+            row("Space on this Mac") {
+                Picker("Space on this Mac", selection: $cacheCapGB) {
+                    Text("No limit").tag(0.0)
+                    ForEach([2.0, 5, 10, 20, 50], id: \.self) { gb in Text("\(Int(gb)) GB").tag(gb) }
+                }
+                .labelsHidden().frame(width: 120 * s)
+                .onChange(of: cacheCapGB) { _ in lib.enforceCap() }
+                .tip("""
+                    **Space on this Mac**: how much downloaded music to keep. Past it, the tracks played longest ago are deleted from this Mac; they stay on the server and download again when you load them.
+
+                    Tracks on a deck are always kept, and so is any file that isn't on the server.
+                    """)
+            }
+        }
+    }
+
+    private var serverStatus: String {
+        let host = lib.remote?.host ?? "The server"
+        let remoteTracks = lib.tracks.filter { $0.onRemote == true }
+        let here = remoteTracks.filter(lib.isLocal).count
+        let gb = String(format: "%.1f GB", Double(lib.mirrorBytes) / 1_000_000_000)
+        switch lib.online {
+        case .none: return lib.scanning ? "Connecting…" : "Not connected"
+        case .some(false): return "\(host) can't be reached · \(here) tracks on this Mac (\(gb))"
+        case .some(true): return "Connected · \(here) of \(remoteTracks.count) tracks on this Mac (\(gb))"
         }
     }
 
@@ -729,7 +878,7 @@ extension SkillLevel {
         case .single: return """
             **One colour**: each deck's waveform in its own colour. **Height** is how loud the music is, and the **bright core** is the bass, so you can see where the kick drops out and comes back.
 
-            **Move up when you can** spot the breakdowns and drops at a glance, and want to see the vocals and hi-hats too.
+            **Try frequency colours** once you can spot the breakdowns and drops at a glance, and want to see the vocals and hi-hats too.
             """
         case .spectrum: return """
             **Frequency colours**: the waveform is coloured by what's playing, the way rekordbox and Serato show it.
@@ -760,6 +909,7 @@ extension Assist {
         case .libraryHints: return "Library colours"
         case .startSuggestion: return "Suggested start"
         case .cueButtons: return "CUE buttons"
+        case .pickPartner: return "Pick track B for me"
         }
     }
 
@@ -769,6 +919,7 @@ extension Assist {
         case .libraryHints: return "Fit and key colours show which tracks suit the playing one."
         case .startSuggestion: return "The line-up view suggests where the next track comes in."
         case .cueButtons: return "Set your own cue points, and preview from them."
+        case .pickPartner: return "With nothing playing, pick track A and TJ cues a track that blends with it on the other deck."
         }
     }
 }
@@ -799,7 +950,7 @@ extension GameLevel {
         case 1: return """
             **Level 1: First handoff**. Start the next track with **Next phrase**, slide the **highs** and **mids** across, then flick the **bass** over on a phrase line. Bass swaps snap to the next bar for you.
 
-            Every helper is on, including **Cue a match**, which finds the next track for you.
+            Every helper is on. Pick **track A** from the library while nothing is playing, and TJ picks a **track B** that blends with it (preferring tracks already on this Mac) and cues both, ready to mix. **Cue a match** finds another B.
 
             \(pass)
             """

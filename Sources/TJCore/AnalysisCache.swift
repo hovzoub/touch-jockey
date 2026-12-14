@@ -26,24 +26,39 @@ public enum AnalysisCache {
         var mid: Data?, high: Data?
     }
 
-    private static func file(for url: URL) -> URL? {
-        guard let a = try? FileManager.default.attributesOfItem(atPath: url.path),
-              let size = a[.size] as? Int, let mod = a[.modificationDate] as? Date else { return nil }
+    /// A file's size and modification date, as the cache key uses them. The library passes the
+    /// ones it knows a track by, so a track whose audio isn't on this Mac right now (see
+    /// `RemoteSource`) still finds its analysis.
+    public struct Stamp: Equatable {
+        public var size: Int
+        public var modified: Date
+        public init(size: Int, modified: Date) { self.size = size; self.modified = modified }
+    }
+
+    private static func file(for url: URL, stamp: Stamp? = nil) -> URL? {
+        let size: Int, mod: Date
+        if let stamp {
+            size = stamp.size; mod = stamp.modified
+        } else {
+            guard let a = try? FileManager.default.attributesOfItem(atPath: url.path),
+                  let s = a[.size] as? Int, let m = a[.modificationDate] as? Date else { return nil }
+            size = s; mod = m
+        }
         let key = "\(url.path)|\(size)|\(mod.timeIntervalSince1970)|v\(version)"
         let hash = SHA256.hash(data: Data(key.utf8)).map { String(format: "%02x", $0) }.joined()
         return dir.appendingPathComponent(String(hash.prefix(32)) + ".json")
     }
 
-    public static func load(_ url: URL) -> TrackAnalysis? {
-        guard let f = file(for: url), let data = try? Data(contentsOf: f),
+    public static func load(_ url: URL, stamp: Stamp? = nil) -> TrackAnalysis? {
+        guard let f = file(for: url, stamp: stamp), let data = try? Data(contentsOf: f),
               let e = try? JSONDecoder().decode(Entry.self, from: data), e.version == version else { return nil }
         let unq: (Data) -> [Float] = { d in d.map { Float($0) / 255 } }
         return TrackAnalysis(grid: BeatGrid(bpm: e.bpm, firstBeat: e.firstBeat, duration: e.duration, confidence: e.confidence ?? 1),
                              waveform: Waveform(levelsFull: unq(e.full), low: unq(e.low), mid: e.mid.map(unq) ?? [], high: e.high.map(unq) ?? [], rate: e.rate), key: e.key)
     }
 
-    public static func store(_ a: TrackAnalysis, for url: URL) {
-        guard let f = file(for: url) else { return }
+    public static func store(_ a: TrackAnalysis, for url: URL, stamp: Stamp? = nil) {
+        guard let f = file(for: url, stamp: stamp) else { return }
         let q: ([Float]) -> Data = { Data($0.map { UInt8(max(0, min(255, ($0 * 255).rounded()))) }) }
         let e = Entry(version: version, bpm: a.grid.bpm, firstBeat: a.grid.firstBeat, duration: a.grid.duration,
                       confidence: a.grid.confidence, key: a.key,
@@ -53,16 +68,22 @@ public enum AnalysisCache {
     }
 
     /// Cached analysis if there is one, otherwise analyse now and cache the result.
-    public static func analysis(for url: URL) throws -> TrackAnalysis {
-        if let cached = load(url) { return cached }
+    public static func analysis(for url: URL, stamp: Stamp? = nil) throws -> TrackAnalysis {
+        if let cached = load(url, stamp: stamp) { return cached }
         let fresh = try BeatAnalyzer.analyzeTrack(url: url)
-        store(fresh, for: url)
+        store(fresh, for: url, stamp: stamp)
         return fresh
     }
 
-    public static func has(_ url: URL) -> Bool {
-        guard let f = file(for: url) else { return false }
+    public static func has(_ url: URL, stamp: Stamp? = nil) -> Bool {
+        guard let f = file(for: url, stamp: stamp) else { return false }
         return FileManager.default.fileExists(atPath: f.path)
+    }
+
+    /// Deletes one track's cached analysis, if it has one.
+    public static func remove(_ url: URL, stamp: Stamp? = nil) {
+        guard let f = file(for: url, stamp: stamp) else { return }
+        try? FileManager.default.removeItem(at: f)
     }
 
     /// Deletes every cached analysis, so each track is analysed again from scratch.

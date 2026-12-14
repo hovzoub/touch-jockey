@@ -99,5 +99,20 @@ check("setOutputs back to default", mix.setOutputs(speakers: nil, headphones: ni
 check("no headphones", !mix.hasHeadphones)
 check("two channels again", mix.hardwareFormat.channelCount <= 2)
 
+print("\n7. A device switch pauses where the music was heard, not where it was rendered")
+wait(2.5)   // step 6's switch settles first (that pauses the decks too)
+mix.seek(deck: 0, toBeat: 64)
+mix.play(deck: 0)
+wait(3)
+let lat = mix.outputLatency, spb = mix.decks[0].grid?.secondsPerBeat ?? 0.5
+let rendered = mix.decks[0].currentBeat() ?? -1
+mix.setOutputs(speakers: nil, headphones: nil)
+mix.engine.mainMixerNode.outputVolume = 0
+let paused = mix.decks[0].pausedBeat ?? -1
+print(String(format: "   output latency %.3f s; rendered beat %.2f, paused at %.2f", lat, rendered, paused))
+check("output latency measured", lat > 0.001)
+check("paused the output latency behind the render (±0.1 beat)", rendered > 64 && abs(paused - (rendered - lat / spb)) < 0.1)
+mix.stopAll()
+
 print(failures == 0 ? "\nALL PASSED" : "\n\(failures) FAILED")
 exit(failures == 0 ? 0 : 1)

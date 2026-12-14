@@ -308,6 +308,20 @@ check("a plan on the outgoing deck's start: Play all starts both together", mix.
 planTicker.invalidate()
 mix.stopAll()
 
+print("\nA slide that cuts the incoming track's start gives it back when slid later")
+mix.parkForPractice()
+let cutDeck = mix.decks[mix.incoming], cutStart = cutDeck.parkedBeat
+check("nothing cut yet: a slide starts from where it's parked", mix.incomingSlideFrom == cutStart)
+mix.parkIncoming(from: cutStart + 92, wanted: cutStart)
+check("cut: parked later in its own track", abs(cutDeck.parkedBeat - (cutStart + 92)) < 0.01)
+check("the next slide starts from before the cut", mix.incomingSlideFrom == cutStart)
+mix.parkIncoming(from: cutStart, wanted: cutStart)
+check("slid later: its start is back", abs(cutDeck.parkedBeat - cutStart) < 0.01 && mix.incomingSlideFrom == cutStart)
+mix.parkIncoming(from: cutStart + 92, wanted: cutStart)
+mix.seek(deck: mix.incoming, toBeat: cutStart + 16)
+check("moved any other way: the cut is forgotten", mix.incomingSlideFrom == cutStart + 16)
+mix.stopAll()
+
 print("\nBoth stopped: the waiting track can go first")
 mix.stopAll()
 mix.parkForPractice()

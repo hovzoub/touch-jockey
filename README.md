@@ -17,9 +17,13 @@ Working:
 - Beat analysis on load (BPM and first downbeat), under a second per track.
 - Two decks: sync with key lock, and a phase lock that keeps the beats aligned within a millisecond.
 - The incoming track starts on the outgoing track's next bar or phrase.
-- **Cue a match** on the incoming deck loads a library track that suits the outgoing one (tempo within 6%, the best Camelot key match there is, no other version of the same song) at bar 1. Each press offers a different one.
+- **Cue a match** on the incoming deck loads a library track that suits the outgoing one at bar 1: tempo within 6%, then scored by Camelot key, genre, how close the tempo is, a different artist, and the Like tag (`TrackPicker`), drawn at random from the best few, so each press offers a different one. No other version of the same song. A track already on this Mac counts for a lot here, since you're waiting.
 - Library: sortable columns including **Genre** (from the file's tag), tempo **Fit** and Camelot **Key** against the playing track, and **Tags**. **Crates** (your own track lists) and **tags** (labels such as Warm-up, Peak, Vocal) are set by right-clicking a track (tags also from the **Tag** button on each deck card) and shown with the Crates and Tags buttons; they're saved in `~/Library/Application Support/TouchJockey/crates.json`.
-- **Auto** (status line): Touch Jockey DJs by itself, for listening or a party. While a track plays it loads one that blends on the other deck (as Cue a match picks, from the crate or tag the library is showing, otherwise the whole library, without repeats), plans it four phrases before the end, then slides HIGH, then MID, and flicks LOW across on the downbeat where MID arrives (`AutoBlend`); the engine finishes the handoff and it starts over. A track you load on the waiting deck yourself goes next. It holds the blend at the handoff lanes and SYNC on while it runs, puts them back after, and its handoffs don't count towards levels. Only the Auto button turns it off: with the music stopped it waits, and takes over when something plays. Level 0 starts by watching it do one handoff.
+- **Music server** (Settings → Library): the library can come from a folder on another computer, reached over SSH (keys or ssh-agent, never a password). Every track there is listed; its audio is downloaded into a mirror folder on this Mac when it's loaded, and a few tracks that blend with the playing one are fetched ahead, so Cue a match and Auto rarely wait. **Space on this Mac** caps the mirror: past it, the copies played longest ago are deleted (never a file the server lacks, nor one on a deck). Tracks are analysed once (the audio is downloaded, analysed, and deleted again), so BPM and key show for everything. When the server can't be reached, only tracks on this Mac play and the rest are greyed out; it's tried again every minute. Settings live in UserDefaults (`remoteSourceOn`, `remoteSourceHost`, `remoteSourceRoot`, `remoteSourceMirror`, `audioCacheCapGB`).
+- **Get songs** (Library header): a panel that takes the library's place (**Back to library** returns) and downloads songs you don't have through **HotRip**, a downloader that runs in Docker (`~/code/hotrip`, engine on `127.0.0.1:4820`; the drawer can start it). **Search** YouTube Music and SoundCloud (results already in the library say so), **From Shazam** (the Spotify playlist Shazam syncs to, the missing songs only, each matched with a score; 70% and up are checked), or **Paste a link**; FLAC or MP3 320k. Clicking **Get** first shows **Save as** with the cleaned-up artist and title (uploader names and genre-word tails removed, shouting capitals put in title case by `NameCase`, which keeps DJ, VIP, ACDC and the like), to fix before it downloads; HotRip names and tags the file with them. A finished file is moved from HotRip's `data/library` into the mirror folder's `HotRip/` (or the music folder's, without a server), so it plays at once, then uploaded to the server at the same path (`RemoteSource.upload`); a failed upload is retried every minute and at the next launch. A DRM-protected SoundCloud song can't be downloaded, so it is looked up on SoundCloud's search — which names the track the link points at — and fetched from YouTube Music when a close match is there. Settings → Library has the HotRip folder and the folder new songs go in (`hotripFolder`, `getSongsServerFolder`). Clicking a search result opens it bigger: **Preview** streams it (HotRip `POST /preview` gives a stream URL; it plays on the headphones when set) and **Save to library** downloads it under the artist and title shown.
+- **Song editor** (right-click a track): the title, artist, album and genre the library shows, and the track's crates and tags (nothing saved until Save). Details are saved as overrides in `~/Library/Application Support/TouchJockey/detail-overrides.json` (`DetailOverrides`) and `genre-overrides.json`. Files aren't changed, so it works for tracks only on the music server; other apps still see the file's tags.
+- **Delete song** (in the song editor, after a confirmation that names each file): deletes the file on the music server for good (`RemoteSource.delete`), its cached copy on this Mac (a file only on this Mac goes to the Trash instead), its analysis, crates, tags, edited details and recents. Not while it's on a deck. Deleted server tracks are also listed in `removed-tracks.json`, so a stale listing can't bring them back; a new file of another size at that path shows again.
+- **Auto** (status line): Touch Jockey DJs by itself, for listening or a party. While a track plays it loads one that blends on the other deck (scored as Cue a match is, but with where the audio is as only a tiebreak, and no artist again within four tracks; from the crate or tag the library is showing, otherwise the whole library, without repeats). The arrow on the Auto button opens its **Vibe** menu, the genres it keeps to for a party; with none picked it follows the genre of what's playing and drifts only to related ones, plans it four phrases before the end, then slides HIGH, then MID, and flicks LOW across on the downbeat where MID arrives (`AutoBlend`); the engine finishes the handoff and it starts over. A track you load on the waiting deck yourself goes next. It holds the blend at the handoff lanes and SYNC on while it runs, puts them back after, and its handoffs don't count towards levels. Only the Auto button turns it off: with the music stopped it waits, and takes over when something plays. Level 0 starts by watching it do one handoff.
 - Three-band handoff with 24 dB/octave crossovers at 200 Hz and 2.5 kHz and equal-power lanes.
 - Flick to swap a band on the next bar. When every lane reaches the incoming side, the handoff finishes on the next bar and the decks swap roles. A deck playing on its own is always the outgoing deck (at the handoff level the lanes follow it), so the start buttons sit on the deck that is waiting.
 - **Game mode**: numbered levels, one skill each, each with a goal of clean handoffs; passing one opens the next, which takes away a helper (Cue a match, library colours, the suggested start) or adds a real control (free timing, CUE). Earlier levels can be replayed. **Free practice** sets every control and helper by hand. A **start screen** after the launch splash chooses between them (the mode played last time answers Return), and comes back with View → Start Screen (⇧⌘H) or the house button in the status line; switching never stops the music. A level badge in the status line opens Settings → Levels. See [Game mode and Free practice](#game-mode-and-free-practice).
@@ -27,11 +31,17 @@ Working:
 - Lessons: in Game mode, the level's lesson sits beside the library: a short intro, steps that tick off by themselves as they're done (`LessonTracker` watches loads, playback, phrase lines, the lanes and finished handoffs), the goal's progress, **Practice tracks** and **Read more** (its guide chapter). Level 0, the basics, passes by its checklist; its first step is to watch **Auto** do a handoff (nothing Auto does ticks the other steps). The guide marks each chapter with its level (passed, open, locked) and offers **Play level N**.
 - Guide practice: **Go practice** on a chapter without a level (the mixer chapters) parks two tracks (the ones loaded, or a tempo- and key-matched pair from the library) on phrase lines, the outgoing one four phrases from its end; at the mixer level it also resets the mixer (EQs centred, outgoing fader up, incoming fader down, or for the crossfader chapter both faders up and the crossfader on the outgoing side). The practice bar has Reset and New pair.
 - A conventional two-channel mixer at the mixer level: per-deck HIGH/MID/LOW EQ (kill at the bottom, 0 dB at the centre, +6 dB at the top), a volume fader per deck, and a crossfader. Mixer and lanes never act at once (see [Gain model](#gain-model)).
+- Effects per deck (`Effects.swift`), on the deck cards and the phone: a **filter** (one level: low-pass to the left, high-pass to the right, off in the centre), an **echo** that repeats on the beat (½, 1 or 2 beats, following the tempo; off lets the repeats ring out), **Echo out** (echo on, the track stops on its next heard beat, the echoes ring out) and **Brake** (the track slows to a stop over two beats, pitch falling with it, then pauses). They sit after the deck's fader, wired once at start-up and switched by parameters (see `Deck.swift`). Echo out and Brake end in a pause, so if the other deck plays it becomes the master.
 - Speakers and headphones (Settings → Audio): each deck gets a headphones button that sends it to the headphones before the bands, lanes and faders, so a deck silent in the speakers is still heard there; a cue-mix slider beside the mixer sets what the headphones play (cued decks, the speaker mix, or both). Separate devices are joined in a private aggregate device; a device with four or more outputs can carry the headphones on channels 3–4.
 - Web surface for any phone or tablet:
   - relative drags and multi-touch
+  - just the controls: no track names or now-playing line (the Mac's window shows those); the top keeps only the Start / Bring in button and the bars-to-drop countdown, and only while there's one to show
   - touch ownership, so two devices never fight over a lane or a mixer control
   - at the mixer level, a mixer screen (two channel strips and a crossfader) instead of the lanes
+  - an effects row per deck (filter, echo, its length (tap to step ½ → 1 → 2 beats), echo out, brake); with two or more devices each shows its own deck's (chosen in its gear menu or in Settings → Connect a phone)
+  - with two or more devices, each chooses what it shows: its deck's **mixer** channel, its **effects** (then they fill the screen), or both. The lanes and the crossfader move both decks at once, so they show on one device only. The A / A+B / B deck buttons are on each device's main screen at every level (under the crossfader on the mixer, under the lanes or effects at the handoff level). At the handoff level a deck has no channel strip yet, so a device set to Mixer that doesn't have the lanes shows its deck's effects instead of an empty screen. Each phone's choices are saved by its device id, so they survive restarts
+  - keeps the phone or tablet from locking while the page is open: the Screen Wake Lock where the page is https, otherwise (the Mac serves plain http) a tiny silent looping video, the NoSleep.js trick; it starts on the first tap
+  - **All** (Shows, in the gear menu; a lone device can choose it too): the whole controller on one screen, for a big iPad. A transport row per deck (PLAY/PAUSE; on the waiting deck SYNC, Next bar, Next phrase, Previous / Next match), Play all and Stop all, then the lanes or the mixer for both decks, then both decks' effects. It takes the lanes and the crossfader, and the Mac's deck cards drop those buttons and their effects while it's connected. The space left in each deck's row is kept for hot-cue pads
   - two-finger tap to go back to the outgoing track
   - beat and bar display
 - Mac window:
@@ -39,15 +49,15 @@ Working:
   - start, cue and stop
   - Play all (or **Space**): both decks start together, beats lined up
   - a **line-up** view: both whole tracks stacked; drag the waiting track under the playing one to plan the bar it comes in on (snapped to phrases), and the engine starts it there by itself (`MixEngine.plannedEntry`); with both decks stopped it can be dragged to start before the other, which swaps the roles (`MixEngine.swapRoles`) so it goes first
-  - a shared timeline of both decks that zooms from 12 to 128 bars, so a whole blend fits; with both decks stopped it lines them up as Play all will start them, and a dragged deck snaps to the beat, bar or phrase depending on the zoom
-  - a blend panel: at the handoff level the phone's lanes (with mouse sliders and Flick, shown read-only while a phone is connected), Back to and Stop all; at the mixer level two channel strips (EQ and volume fader) and a crossfader
+  - a shared timeline of both decks that zooms from 12 to 128 bars, so a whole blend fits; with both decks stopped it lines them up as Play all will start them, and a dragged deck snaps to the beat, bar or phrase depending on the zoom, or to the beat at any zoom while Option is held (a slower fine-tuning drag); it pans ahead of or behind the playhead with a sideways scroll or by dragging the playing lane, and NOW scrolls back
+  - a blend panel: at the handoff level the phone's lanes (with mouse sliders and Flick), Back to and Stop all; at the mixer level two channel strips (EQ and volume fader) and a crossfader. Sliders a connected phone or tablet shows (the lanes, a deck's channel strip, the crossfader, and a deck's effects row on its card) are left out of the window while it shows them, with a one-line note saying where they are, so the library gets the room; they come back when it disconnects
   - a status-line indicator of connected phones; click it for the QR code
   - opens full screen on the laptop's built-in display
 - Settings window (**⌘,**, or the gear in the status line), so the main window keeps its space for DJing:
   - Connect a phone: QR code and address by the Mac's Bonjour name (`name.local`, so a home-screen app survives IP changes), the IP address as a fallback, steps, connected count
   - Levels: Game mode's levels (play, replay, open all, start over), or the Free practice setup; the waveform style
   - Display: text size (80-160%) and help icons
-  - Library: music folder, rescan, re-analyse all tracks
+  - Library: music folder, rescan, the music server (SSH host, folder, space on this Mac), re-analyse all tracks
   - Playback: SYNC on by default, keep the Mac awake while a deck plays
   - Audio: the speakers' and the headphones' output devices
   - App: version and restart
@@ -88,6 +98,7 @@ open build/TouchJockey.app --args --volume 0.3 --a "path/to/a.mp3" --b "path/to/
 build/tj-analyze ~/Music/serenity/*/*/*.mp3    # check the beat analysis
 scripts/drive.py                               # scripted handoff over the WebSocket, like a phone
 scripts/mixer_test.sh                          # muted engine test of the blend levels, hand-overs, role swap and Flick timing
+scripts/effects_test.sh                        # muted engine test of the filter, echo, echo out and brake
 scripts/coach_test.sh                          # handoff scorecard and unlocks, no audio
 scripts/crates_test.sh                         # crates and tags, no audio
 ```
@@ -108,13 +119,17 @@ platform path. Once Xcode is installed, pin its version in `.xcode-version`.
 Sources/
   TJCore/                  audio and networking, no UI
     BeatAnalyzer.swift     onset envelope + comb search → BPM and first downbeat
-    Deck.swift             player → time-pitch (key lock) → 3 band filters → band gains; headphone cue send
+    Deck.swift             player → time-pitch (key lock) → 3 band filters → band gains → filter → echo; headphone cue send
     AudioOutputs.swift     output devices; the private speakers + headphones aggregate device
     MixEngine.swift        two decks, handoff lanes, flicks, role swap, phase lock; EQ, faders, crossfader
+    Effects.swift          per-deck filter, echo, echo out and brake
     SkillLadder.swift      the learning ladder: techniques and their levels
     HandoffCoach.swift     scores a handoff (HandoffReport)
     Progression.swift      Game mode levels, assists, Free practice setup (Progression)
     Crates.swift           the user's crates and track tags (crates.json)
+    Library.swift          library scan and track cache (library-v2.json), merged with a remote listing
+    RemoteSource.swift     a music folder on another computer over SSH: list with find, fetch with cat
+    AudioCache.swift       which downloaded tracks to keep: least recently used out, copies only
     ControlServer.swift    HTTP for the surface (8080) + WebSocket for control (8081)
   TouchJockey/             the Mac app
     App.swift              window (SwiftUI)
@@ -126,6 +141,8 @@ Sources/
   tj-analyze/              command-line beat analysis
 scripts/drive.py           test driver that speaks the surface protocol
 scripts/mixer_test.*       muted engine test of the blend levels (links build/obj/libTJCore.a)
+scripts/effects_test.*     muted engine test of the filter, echo, echo out and brake
+scripts/remote_test.*      remote library: listing, eviction, merging, analysis keys, a live fetch
 scripts/outputs_test.*     muted engine test of speakers + headphones (needs a second output device)
 ```
 
@@ -140,7 +157,7 @@ up or down works at any time.
 | Blend | `handoff`: the phone's lanes do the blend, the mixer is held neutral. `mixer`: EQ, faders and crossfader; the lanes are bypassed. |
 | Bass-swap timing | `snap`: a Flick lands on the next bar. `free`: a Flick lands now, with a 20 ms ramp. |
 | Tempo | `sync`: SYNC matches tempo and beat. (Beat-matching by ear comes later.) |
-| Reading the waveform | `single`: each deck's waveform in its own colour, the bright core the bass. `spectrum`: coloured by frequency (red bass, green mids, blue highs), as in club DJ software. |
+| Reading the waveform | `single`: each deck's waveform in its own colour, the bright core the bass. `spectrum`: coloured by frequency (red bass, green mids, blue highs), as in club DJ software. A display choice, not a skill: it's set in Settings → Display, in both modes. |
 
 A new level is one `SkillLevel` case plus its text in `Settings.swift` and whatever
 behaviour it changes.
@@ -193,9 +210,11 @@ EQ to the gain its lane was giving that band (faders full, crossfader centred);
 gains below the EQ's lowest step (about −29 dB) round to that step or a kill.
 Mixer → handoff sets each lane to the A/B balance the mixer was giving that band
 (EQ × fader × crossfader), counting only playing decks, then resets the mixer.
-Lanes are equal power, so a band turned down on both decks comes back to full
-level: the balance is kept, not the overall level. A band silent on every playing
-deck goes to a stopped deck's side, so it stays silent.
+Lanes are equal power and hold only the balance, so the level the mixer gave a band
+(both faders down, a band turned down on both decks) carries over as a trim that
+glides back to full over two seconds: no jump, and the handoff level, which has no
+level controls, ends up at full. A band silent on every playing deck goes to a
+stopped deck's side, so it stays silent.
 
 ### Gain model
 
@@ -219,7 +238,11 @@ deck volume =   1                      fader gain × crossfader    (each deck's 
 
 At the handoff level, the lanes finish a handoff: when all three reach the
 incoming side, the outgoing deck stops on the next bar, paused on that bar (so
-PLAY or bringing it back in carries on from there), and the roles swap. The
+PLAY or bringing it back in carries on from there), and the roles swap. Calling the
+handoff off before that bar drops the queued finish: Back to, Stop all, or the
+incoming deck stopping (pause, CUE, stop, a new track), which also glides the lanes
+back to the outgoing deck so it plays in full. Anything that puts the lanes somewhere
+new also cancels a snapped Flick that hasn't landed yet. The
 mixer ignores input. At the mixer level, the roles swap when the outgoing deck
 stops or pauses while the incoming deck plays (so the deck you hear is the
 master and SYNC follows it), and lane, flick and stable messages are ignored.
@@ -231,7 +254,7 @@ From a surface:
 
 | Message | Meaning |
 | --- | --- |
-| `grab` / `release` + `band` or `control` | A finger is on or off a control: a lane (`band`), or `control` = `eq:A:low`, `vol:B`, `xfade`. While grabbed, other devices can't move it. |
+| `grab` / `release` + `band` or `control` | A finger is on or off a control: a lane (`band`), or `control` = `eq:A:low`, `vol:B`, `xfade`, `filter:A`. While grabbed, other devices can't move it. |
 | `lane` + `band` + `v` | Lane value from 0 (deck A) to 1 (deck B). Handoff level only. |
 | `flick` + `band` + `to` | Jump the band to 0 or 1: on the next bar (`snap`) or now (`free`). Handoff level only. |
 | `stable` | Everything back to the outgoing track. Handoff level only. |
@@ -241,17 +264,24 @@ From a surface:
 | `volume` + `deck` + `v` | Channel fader from 0 (silent) to 1 (full). |
 | `xfade` + `v` | Crossfader from 0 (A only) through 0.5 (both full) to 1 (B only). |
 | `hello` + `device` + `kind` | Sent on connect: a stable id the page keeps in its storage, and `iPhone`, `iPad`, `Android phone`… |
-| `assign` + `deck` | This device's mixer controls: `"A"`, `"B"` or `"both"`. |
+| `filter` + `deck` + `v` | Filter from −1 (low-pass, only the bass) through 0 (off) to 1 (high-pass, only the hats). |
+| `echo` + `deck` + `on` | Echo on or off (off lets the repeats ring out). |
+| `echoBeats` + `deck` + `beats` | Echo repeat length: 0.5, 1 or 2 beats. |
+| `echoOut` + `deck` | Echo out: the deck stops on its next beat and the echoes ring out. |
+| `brake` + `deck` | Brake: the deck slows to a stop over two beats. |
+| `assign` + `deck` | This device's deck: `"A"`, `"B"` or `"both"`. It shows that deck's effects, and at the mixer level its channel. |
+| `show` + `show` | What this device shows: `"mixer"`, `"effects"` or `"both"`. |
+| `crossHere` | Put the lanes and the crossfader on this device; the others drop them. |
 
 `eq`, `volume` and `xfade` work at the mixer level only.
 
 From the Mac, about 30 times a second: `state`, with roles, lanes, lane owners,
-both decks (title, artist, BPM, playing, beat), the outgoing beat and BPM,
+both decks (title, artist, BPM, playing, beat, and `fx`: `{filter, echo, echoBeats, echoOut, brake}`), the outgoing beat and BPM,
 `startsIn` (beats until the incoming deck starts), and the mixer: `eq` (per deck,
 `{low, mid, high}`), `volume` (per deck) and `xfade`, on the same scales as the
 messages above, and `ladder` (`{"blend": "handoff" | "mixer", "timing": "snap" | "free",
 "tempo": "sync"}`). `owners` maps control ids (a band, or `eq:A:low` and so on) to
 the client holding them. `devices` lists the surfaces that said hello
-(`{id, name, deck}`), and `page` is the phone page's version: the server stamps the
+(`{id, name, deck, show, cross}`; `cross` marks the one showing the lanes and crossfader), and `page` is the phone page's version: the server stamps the
 version into the page it serves, and a surface whose stamp differs reloads itself
 (once no finger is on a control), so a new build reaches every phone on its own.

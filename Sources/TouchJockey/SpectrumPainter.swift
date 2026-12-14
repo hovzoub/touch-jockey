@@ -31,3 +31,12 @@ struct SpectrumPainter {
         }
     }
 }
+
+extension SpectrumPainter {
+    /// A phrase line that reads over the pale frequency colours as well as over the dark lane:
+    /// a dark cut through the waveform with a light core.
+    static func phraseLine(_ ctx: GraphicsContext, x: CGFloat, top: CGFloat, bottom: CGFloat) {
+        ctx.fill(Path(CGRect(x: x - 2, y: top, width: 4, height: bottom - top)), with: .color(.black.opacity(0.85)))
+        ctx.fill(Path(CGRect(x: x - 0.5, y: top, width: 1, height: bottom - top)), with: .color(.white.opacity(0.8)))
+    }
+}

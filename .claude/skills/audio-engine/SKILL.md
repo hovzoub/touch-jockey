@@ -9,7 +9,21 @@ description: How Touch Jockey's audio engine, beat analysis, sync and mixer gain
 
 player → `AVAudioUnitTimePitch` (tempo change with key lock) → three parallel band
 filters (24 dB/oct: low < 200 Hz, mid, high > 2.5 kHz) → per-band mixer gains → deck
-output mixer → main mixer.
+output mixer → effects → program bus.
+
+**Effects** (`Effects.swift`), after the deck's volume so echoes ring on after a stop:
+output → filter (`AVAudioUnitEQ`, 2 × 12 dB/oct) → `fxSplit` ⇉ dry → `fxOut`, and
+`echoSend` (0 or 0.7) → `AVAudioUnitDelay` (100% wet) → `fxOut`. Wired once in `Deck.wire`
+and switched only by parameters: **never connect nodes while the engine runs** (re-wiring
+caused uncatchable AVAudioEngine crashes). The echo time follows `playingBPM` in `syncTick`.
+Brake ramps the time-pitch's rate and pitch (and fades `split`) on an 8 ms timer, then
+pauses; `syncTick` leaves both decks alone while either brakes, and `playingBPM` reports
+the rate from before the brake. `scripts/effects_test.sh` measures all of it.
+
+**Set a mixer node's `outputVolume` after attaching it**, never only in `init`: attaching puts it
+back to 1. (The echo send set closed in `Deck.init` came out wide open, so every track had
+the echo on with its button off; `Deck.wire` closes it now.) Loading a track drops a pending
+echo out (it would stop the new track) and cuts the old track's echoes when the new one starts.
 
 ## Outputs: speakers and headphones (`AudioOutputs.swift`, `MixEngine` outputs)
 
@@ -45,7 +59,8 @@ deck cueSend ─► cueBus ─────────────────�
   `Settings.swift`, and the engine behaviour. Guard behaviour on the level, not on UI.
 - **Switching blend level must not jump the sound.** `setLadder` hands over: lanes →
   EQ positions (`eqPosition(forGain:)`), or the mixer's per-band A/B balance (playing
-  decks only) → lanes, then the mixer resets. `mixer_test.sh` measures the jump.
+  decks only) → lanes, then the mixer resets. The level the lanes can't hold carries
+  over as `laneTrim`, gliding to full over `trimGlide`. `mixer_test.sh` measures the jump.
 
 ## Gain model (`MixEngine.applyGains`)
 
@@ -61,6 +76,15 @@ deck volume =   1               fader gain × crossfader    (each deck's output 
 - **Lanes**, one per band, run from 0 (deck A) to 1 (deck B), with equal power
   (A = cos, B = sin). The phone moves them. Flick jumps a lane on the next bar
   (`snap`) or now over `freeFlickRamp` (20 ms, `free`); a new `setLane` cancels a ramp.
+  Anything that puts the lanes somewhere new calls `cancelLaneMoves`, which also drops a
+  snapped Flick's gains queued on the timing thread (else they land after Back to).
+- **Calling a handoff off:** the queued finish carries a generation; `cancelFinish` drops it.
+  The incoming deck stopping (`incomingStopped`) cancels it and glides the lanes home.
+  `scripts/interrupt_test.sh` covers this, load races, SYNC-off starts and ended tracks.
+- **Loads:** `MixEngine.load` keeps a generation per deck; an older load that finishes last
+  completes with `LoadError.superseded` and leaves the deck alone.
+- **A track that plays to its end** keeps `isPlaying` (its clock runs on for the coach and
+  Auto) but `hasEnded` is true: the app shows it stopped, and `play` starts it again.
 - **EQ** position 0…1: +6 dB at the top, 0 dB at the centre, −30 dB lower down,
   and a kill in the bottom 2%.
 - **Fader** taper: position squared. **Crossfader**: both decks full at the centre.
@@ -111,5 +135,10 @@ deck volume =   1               fader gain × crossfader    (each deck's output 
 - `AnalysisCache` (`~/Library/Application Support/TouchJockey/analysis/`): its
   `version` is part of the cache key. **Bump it** whenever the analysis output or
   method changes, or users keep stale results.
+- With a music server (`RemoteSource`), a track's audio may not be on this Mac, so the
+  analysis key comes from the library's **stamp** (`LibraryTrack.size` + `modified`), not
+  the file: pass `track.stamp` to `AnalysisCache` and `MixEngine.load`. A fetched file gets
+  its known modification date back, and the scan treats dates within 1 ms as the same file.
+  `scripts/remote_test.sh` checks every analysed track is still found by its stamp.
 - The library cache file is versioned by name (`library-v2.json`). Bump the name
   when cached fields or how they are derived change.

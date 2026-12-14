@@ -61,6 +61,34 @@ public enum AudioOutputs {
         return list.reduce(0) { $0 + Int($1.mNumberChannels) }
     }
 
+    /// How long after the engine renders a sample the device plays it, in seconds: the device's
+    /// own latency and safety offset, its output stream's latency, and one I/O buffer. About 30 ms
+    /// on built-in speakers, but about 2 s on AirPlay, which buffers on the receiver.
+    public static func outputLatency(_ id: AudioDeviceID) -> Double {
+        func frames(_ obj: AudioObjectID, _ selector: AudioObjectPropertySelector, _ scope: AudioObjectPropertyScope) -> Double {
+            var addr = AudioObjectPropertyAddress(mSelector: selector, mScope: scope, mElement: kAudioObjectPropertyElementMain)
+            var v: UInt32 = 0, size = UInt32(MemoryLayout<UInt32>.size)
+            return AudioObjectGetPropertyData(obj, &addr, 0, nil, &size, &v) == noErr ? Double(v) : 0
+        }
+        var addr = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyNominalSampleRate,
+                                              mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+        var rate: Float64 = 0, size = UInt32(MemoryLayout<Float64>.size)
+        guard AudioObjectGetPropertyData(id, &addr, 0, nil, &size, &rate) == noErr, rate > 0 else { return 0 }
+        var total = frames(id, kAudioDevicePropertyLatency, kAudioObjectPropertyScopeOutput)
+            + frames(id, kAudioDevicePropertySafetyOffset, kAudioObjectPropertyScopeOutput)
+            + frames(id, kAudioDevicePropertyBufferFrameSize, kAudioObjectPropertyScopeOutput)
+        addr = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyStreams, mScope: kAudioObjectPropertyScopeOutput,
+                                          mElement: kAudioObjectPropertyElementMain)
+        var streamsSize: UInt32 = 0
+        if AudioObjectGetPropertyDataSize(id, &addr, 0, nil, &streamsSize) == noErr, streamsSize > 0 {
+            var streams = [AudioStreamID](repeating: 0, count: Int(streamsSize) / MemoryLayout<AudioStreamID>.size)
+            if AudioObjectGetPropertyData(id, &addr, 0, nil, &streamsSize, &streams) == noErr, let first = streams.first {
+                total += frames(first, kAudioStreamPropertyLatency, kAudioObjectPropertyScopeGlobal)
+            }
+        }
+        return total / rate
+    }
+
     static func string(_ id: AudioObjectID, _ selector: AudioObjectPropertySelector) -> String? {
         var addr = AudioObjectPropertyAddress(mSelector: selector, mScope: kAudioObjectPropertyScopeGlobal,
                                               mElement: kAudioObjectPropertyElementMain)

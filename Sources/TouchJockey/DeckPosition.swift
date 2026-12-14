@@ -165,8 +165,7 @@ struct DeckPosition: View {
             if s > n.duration { break }
             if s >= 0 {
                 let px = CGFloat(s / n.duration) * size.width
-                ctx.fill(Path(CGRect(x: px - 1.5, y: 0, width: 3, height: size.height)), with: .color(.black.opacity(0.55)))
-                ctx.fill(Path(CGRect(x: px - 0.5, y: 0, width: 1, height: size.height)), with: .color(.white.opacity(0.45)))
+                SpectrumPainter.phraseLine(ctx, x: px, top: 0, bottom: size.height)
             }
             b += 32
         }

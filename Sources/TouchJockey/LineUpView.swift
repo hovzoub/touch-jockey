@@ -113,7 +113,8 @@ struct LineUpView: View {
             dragging = inIncoming ? mix.incoming : mix.outgoing
             if inIncoming, let a = alignment(), a.kind != .playing {
                 grab = ax.beat(g.startLocation.x) - a.zero
-                grabFrom = a.from
+                // A start cut by an earlier drag comes back if it's dragged later again.
+                grabFrom = mix.incomingSlideFrom
                 frozen = (ax.lo, ax.hi)
             }
         }
@@ -144,7 +145,7 @@ struct LineUpView: View {
                 if abs(grabFrom - inc.parkedBeat) > 0.01 { mix.seek(deck: mix.incoming, toBeat: grabFrom) }
                 return
             }
-            if abs(from - inc.parkedBeat) > 0.01 { mix.seek(deck: mix.incoming, toBeat: from) }
+            mix.parkIncoming(from: from, wanted: grabFrom)
             mix.planIncoming(atBeat: zero + from)
         } else if !mix.decks[mix.outgoing].isPlaying {
             // A stopped outgoing track: move where it starts, to a phrase line.
