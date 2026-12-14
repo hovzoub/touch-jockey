@@ -114,10 +114,10 @@ public final class Deck {
     }
 
     func load(url: URL, analysis: TrackAnalysis, in engine: AVAudioEngine) throws {
+        let f = try AVAudioFile(forReading: url)
         stop()
         pausedBeat = nil
         cueBeat = 0
-        let f = try AVAudioFile(forReading: url)
         file = f
         grid = analysis.grid
         waveform = analysis.waveform

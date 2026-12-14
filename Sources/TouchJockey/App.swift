@@ -459,7 +459,7 @@ struct ContentView: View {
     static let lineUpHelp = """
         **Line up**: both whole tracks, one above the other, on the playing track's bars. Anything stacked vertically plays at the same moment.
 
-        **Drag the waiting track** left or right to choose the bar it starts on; it snaps to phrase lines. The gold line and its label say where. When the playing track gets there, the waiting track **starts by itself**, synced, from its start spot. Until you drag it, it's drawn dimmed: as a suggestion four phrases before the end, or, from level 4, at the earliest spot it could start, for you to place.
+        **Drag the waiting track** left or right to choose the bar it starts on; it snaps to phrase lines. The gold line and its label say where. When the playing track gets there, the waiting track **starts by itself** from its start spot. With **SYNC** on, it matches the master’s tempo. Until you drag it, it's drawn dimmed: as a suggestion four phrases before the end, or, from level 4, at the earliest spot it could start, for you to place.
 
         It **slides freely** both ways. **Further left** than the playing track allows (it can't start in the part that has already played), it starts **later in its own track**: the part it skips is drawn grey. Drag it back to undo that. **Past the playing track's end**, it comes in after that track has run out, so there's nothing to blend with.
 
@@ -746,11 +746,11 @@ struct ContentView: View {
                 if !isOut {
                     Button("Next bar") { m.cueIncoming(every: 4) }
                         .disabled(d.bpm == nil || !m.decks[m.outgoing].playing).tjButton(TJ.deck(i))
-                        .tip("**Next bar**: start this track on the master's next **bar**, at most 4 beats away.\n\nQuick, but it lands on a phrase line only if you press it in the last bar of a phrase. To start in phrase every time, use **Next phrase**.\n\nIt plays from where it's parked, synced and **silent** until you move the lanes.")
+                        .tip("**Next bar**: start this track on the master's next **bar**, at most 4 beats away.\n\nQuick, but it lands on a phrase line only if you press it in the last bar of a phrase. To start in phrase every time, use **Next phrase**.\n\nIt plays from where it's parked. **SYNC** matches tempo when enabled.")
                     Button("Next phrase") { m.cueIncoming(every: 32) }
                         .disabled(d.bpm == nil || !m.decks[m.outgoing].playing).tjButton(TJ.deck(i))
-                        .tip("**Next phrase**: start this track when the master reaches its next **phrase** line, up to 8 bars away.\n\nPhrases are where dance tracks change, so the track always comes in in phrase. To start sooner, use **Next bar**.\n\nIt plays from where it's parked, synced and **silent** until you move the lanes.")
-                    InfoTip("**Next bar** and **Next phrase** both start this track from where it's parked, synced to the master and **silent** until you move the lanes. They differ in **when** it starts:\n\n- **Next bar**: on the master's next bar, at most 4 beats away. Quick, but in phrase only if you press it in the last bar of a phrase.\n- **Next phrase**: on the master's next phrase line, up to 8 bars away. Always in phrase, which is what the scorecard checks.\n\nUse **Next phrase** for your handoffs.")
+                        .tip("**Next phrase**: start this track when the master reaches its next **phrase** line, up to 8 bars away.\n\nPhrases are where dance tracks change, so the track always comes in in phrase. To start sooner, use **Next bar**.\n\nIt plays from where it's parked. **SYNC** matches tempo when enabled.")
+                    InfoTip("**Next bar** and **Next phrase** both start this track from where it's parked. Enable **SYNC** to match the master’s tempo. They differ in **when** it starts:\n\n- **Next bar**: on the master's next bar, at most 4 beats away. Quick, but in phrase only if you press it in the last bar of a phrase.\n- **Next phrase**: on the master's next phrase line, up to 8 bars away. Always in phrase, which is what the scorecard checks.\n\nUse **Next phrase** for your handoffs.")
                 }
                 if m.headphones != nil {
                     Button { m.toggleCue(i) } label: { Image(systemName: "headphones").frame(width: 18) }

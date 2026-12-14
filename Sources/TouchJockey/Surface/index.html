@@ -381,7 +381,6 @@ $("lanes").addEventListener("pointerdown", e => {
   lockScreenAwake();
 });
 
-let pendingSend = {};
 $("lanes").addEventListener("pointermove", e => {
   const p = pointers.get(e.pointerId); if (!p) return;
   e.preventDefault();
@@ -393,9 +392,13 @@ $("lanes").addEventListener("pointermove", e => {
   L.v = Math.min(1, Math.max(0, p.v0 + dx / p.w));
   L.armed = false;
   renderLane(p.band);
-  if (!pendingSend[p.band]) {
-    pendingSend[p.band] = true;
-    requestAnimationFrame(() => { pendingSend[p.band] = false; send({ t: "lane", band: p.band, v: lanes[p.band].v }); });
+  if (!p.pending) {
+    p.pending = true;
+    requestAnimationFrame(() => {
+      p.pending = false;
+      if (pointers.get(e.pointerId) === p && L.dragging === e.pointerId)
+        send({ t: "lane", band: p.band, v: L.v });
+    });
   }
 });
 
@@ -404,7 +407,9 @@ function endPointer(e) {
   pointers.delete(e.pointerId);
   const L = lanes[p.band];
   // Two quick fingers that don't move = back to the outgoing track.
-  if (recentDowns.length >= 2 && p.moved < 12 && performance.now() - p.t0 < 350 && pointers.size === 0) {
+  const cancelled = e.type && e.type !== "pointerup";
+  const reset = !cancelled && recentDowns.length >= 2 && p.moved < 12 && performance.now() - p.t0 < 350 && pointers.size === 0;
+  if (reset) {
     recentDowns = []; send({ t: "stable" });
   }
   if (L.dragging === e.pointerId) {
@@ -414,7 +419,9 @@ function endPointer(e) {
     const h = p.hist, b = h[h.length - 1], now = performance.now();
     const a = h.find(x => b[0] - x[0] <= 80) || h[0];
     const dt = (b[0] - a[0]) / 1000, vel = dt > 0.008 ? (b[1] - a[1]) / dt : 0;
-    if (Math.abs(vel) > 550 && Math.abs(b[1] - a[1]) > 12 && now - b[0] < 60) {
+    if (cancelled || reset) {
+      L.armed = false;
+    } else if (Math.abs(vel) > 550 && Math.abs(b[1] - a[1]) > 12 && now - b[0] < 60) {
       const to = vel > 0 ? 1 : 0;
       // The knob goes straight to its target (shown hollow until the swap is heard), and the fill
       // counts down to the bar it lands on. At the "free" timing level it lands at once.
@@ -622,7 +629,7 @@ $("mixer").addEventListener("pointercancel", mxEnd);
 // capture is lost, when no finger is left on the screen, when the page is hidden, and when
 // the connection comes back.
 function releaseAll() {
-  for (const id of [...pointers.keys()]) endPointer({ pointerId: id });
+  for (const id of [...pointers.keys()]) endPointer({ pointerId: id, type: "pointercancel" });
   for (const id of [...mxPointers.keys()]) mxEnd({ pointerId: id });
 }
 $("lanes").addEventListener("lostpointercapture", endPointer);

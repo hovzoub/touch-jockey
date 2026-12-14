@@ -2,22 +2,29 @@
 // phrases before the outgoing one ends, lanes moved by `AutoBlend` (a short span, to keep the
 // test quick), the bass flicked onto a downbeat, and the handoff finishing by itself.
 //
-// Needs two tracks in ~/Music/serenity. Run with scripts/auto_test.sh (builds first).
+// scripts/verify.sh supplies generated tracks. Standalone runs can still use the original music.
 import Foundation
 import TJCore
 
 let mix = MixEngine()
 mix.engine.mainMixerNode.outputVolume = 0
-try! mix.start()
+try mix.start()
 func wait(_ s: Double) { RunLoop.main.run(until: Date().addingTimeInterval(s)) }
 
+let fixtures = ProcessInfo.processInfo.environment["TJ_TEST_AUDIO"].map { URL(fileURLWithPath: $0) }
 let M = NSHomeDirectory() + "/Music/serenity/"
 var loaded = 0
-mix.load(url: URL(fileURLWithPath: M + "HUGEL/Movin' to the Sun (2026)/HUGEL - Movin' to the Sun - 01 - Movin' to the Sun.mp3"), into: 0) { r in
+let trackA = fixtures?.appendingPathComponent("long.wav")
+    ?? URL(fileURLWithPath: M + "HUGEL/Movin' to the Sun (2026)/HUGEL - Movin' to the Sun - 01 - Movin' to the Sun.mp3")
+mix.load(url: trackA, into: 0) { r in
     if case .failure(let e) = r { print("load A failed: \(e)"); exit(2) }; loaded += 1 }
-mix.load(url: URL(fileURLWithPath: M + "CamelPhat/Cola (2017)/CamelPhat - Cola - 01 - Cola.mp3"), into: 1) { r in
+let trackB = fixtures?.appendingPathComponent("second.wav")
+    ?? URL(fileURLWithPath: M + "CamelPhat/Cola (2017)/CamelPhat - Cola - 01 - Cola.mp3")
+mix.load(url: trackB, into: 1) { r in
     if case .failure(let e) = r { print("load B failed: \(e)"); exit(2) }; loaded += 1 }
-while loaded < 2 { wait(0.1) }
+let deadline = Date().addingTimeInterval(30)
+while loaded < 2 && Date() < deadline { wait(0.1) }
+guard loaded == 2 else { print("Timed out loading the test decks"); exit(2) }
 
 var failures = 0
 func check(_ label: String, _ cond: Bool, _ detail: String = "") {

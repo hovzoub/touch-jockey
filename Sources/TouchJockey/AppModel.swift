@@ -218,6 +218,10 @@ final class AppModel: ObservableObject {
         status = "Analysing \(url.deletingPathExtension().lastPathComponent)…"
         mix.load(url: url, into: deck) { [weak self] result in
             guard let self else { return }
+            if case .failure(is CancellationError) = result {
+                done?(false)
+                return
+            }
             self.decks[deck].loading = false
             switch result {
             case .success(let g):
@@ -609,7 +613,7 @@ final class AppModel: ObservableObject {
                 mix.setLane(band, v)
             }
         case "flick":
-            if let band, let to = msg["to"] as? Double { mix.flick(band, to: to) }
+            if let band, let to = msg["to"] as? Double, free(band.rawValue) { mix.flick(band, to: to) }
         case "stable":
             mix.backToStable()
         case "play":
