@@ -4,18 +4,28 @@ import TJCore
 /// The blend panel. What it shows depends on the user's **blend** level (`SkillLadder`):
 ///
 /// - **Handoff** (beginner): the phone's three handoff lanes, each with a slider for mouse
-///   use and a Flick button, plus Back to and Stop all. While a phone is connected the lanes
-///   are moved there, so here they only show positions: no dragging, no Flick buttons.
+///   use and a Flick button, plus Back to and Stop all.
 /// - **Mixer**: a two-channel DJ mixer, a channel strip per deck (HIGH, MID, LOW EQ and a
 ///   volume fader) and a crossfader along the bottom.
+///
+/// Sliders a connected phone or tablet shows (the lanes, a deck's channel strip, the
+/// crossfader) are left out here, so the library gets the room; a one-line note says where
+/// they went. They come back when the device disconnects or stops showing them.
 struct MixerPanel: View {
     @EnvironmentObject var m: AppModel
 
     private static let bands: [Band] = [.high, .mid, .low]
     private var mixerMode: Bool { m.ladder.blend == .mixer }
 
+    /// Every slider of this panel is on a phone or tablet, so it is a single row: its title,
+    /// the buttons, and the note saying where the sliders are, inline.
+    private var allOnDevice: Bool {
+        guard m.deviceShowsCrossControls else { return false }
+        return !mixerMode || (m.deviceShowsChannel(0) && m.deviceShowsChannel(1))
+    }
+
     var body: some View {
-        Panel(color: TJ.lav, fillHeight: true) {
+        Panel(color: TJ.lav, fillHeight: !allOnDevice, vPad: allOnDevice ? 8 : 14) {
             HStack(spacing: 6) {
                 Cap(text: mixerMode ? "Mixer" : "Handoff")
                 if mixerMode {
@@ -47,6 +57,7 @@ struct MixerPanel: View {
                     Text("\(m.decks[m.outgoing].name) → \(m.decks[1 - m.outgoing].name)")
                         .font(.tj(11, weight: .semibold)).foregroundColor(TJ.mute).lineLimit(1)
                 }
+                if allOnDevice, let note = onDeviceNote { onDeviceRow(note).padding(.leading, 12) }
                 Spacer()
                 if m.headphones != nil { cueMixControl }
                 if !mixerMode {
@@ -58,17 +69,21 @@ struct MixerPanel: View {
                     .tip("**Play all**: start both decks together, each from where it's parked, with their beats lined up.\n\nIf one deck is already playing, the other joins on its next beat.\n\nShortcut: **Space**")
                 Button("Stop all") { m.stopAll() }.tjButton(TJ.rose)
                     .tip(mixerMode
-                         ? "**Stop all**: stop both decks and send them back to bar 1.\n\nThe mixer's EQ and faders stay where they are."
-                         : "**Stop all**: stop both decks, send them back to bar 1, and reset the handoff lanes.")
+                         ? "**Stop all**: stop both decks and send each back to its **cue point**: bar 1, unless you set one with CUE or **Practice tracks** parked it near the end.\n\nThe mixer's EQ and faders stay where they are."
+                         : "**Stop all**: stop both decks, send each back to its **cue point**, and reset the handoff lanes.\n\nThe cue point is bar 1, unless you set one with CUE or **Practice tracks** parked the deck near its end.")
             }
+            if !allOnDevice, let note = onDeviceNote { onDeviceRow(note) }
             if mixerMode {
-                HStack(alignment: .top, spacing: 14) {
-                    channelStrip(0)
-                    Spacer(minLength: 0)
-                    channelStrip(1)
+                let strips = [0, 1].filter { !m.deviceShowsChannel($0) }
+                if !strips.isEmpty {
+                    HStack(alignment: .top, spacing: 14) {
+                        if strips.contains(0) { channelStrip(0) }
+                        Spacer(minLength: 0)
+                        if strips.contains(1) { channelStrip(1) }
+                    }
                 }
-                crossfaderRow
-            } else {
+                if !m.deviceShowsCrossControls { crossfaderRow }
+            } else if !m.deviceShowsCrossControls {
                 handoffLanes
             }
         }
@@ -156,20 +171,45 @@ struct MixerPanel: View {
         return abs(db) < 0.5 ? "0 dB" : String(format: "%.0f dB", db).replacingOccurrences(of: "-", with: "−")
     }
 
+    // MARK: On a device
+
+    /// Which of this panel's sliders a connected device shows instead, as one line, or nil.
+    private var onDeviceNote: String? {
+        var parts: [String] = []
+        if mixerMode {
+            let a = m.deviceShowsChannel(0), b = m.deviceShowsChannel(1), x = m.deviceShowsCrossControls
+            if a && b && x { parts.append("Mixer") }
+            else {
+                if a && b { parts.append("Channels A and B") }
+                else if a { parts.append("Channel A") }
+                else if b { parts.append("Channel B") }
+                if x { parts.append(parts.isEmpty ? "Crossfader" : "crossfader") }
+            }
+        } else if m.deviceShowsCrossControls {
+            parts.append("Handoff lanes")
+        }
+        guard !parts.isEmpty else { return nil }
+        let what = parts.joined(separator: ", ")
+        let crossName = m.devices.first { $0.id == m.crossDevice }?.name
+        let on = m.devices.count == 1 ? m.devices[0].name
+            : (!mixerMode ? crossName ?? "your devices" : "your devices")
+        return "\(what) on \(on)"
+    }
+
+    private func onDeviceRow(_ note: String) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: "iphone").foregroundColor(TJ.mute)
+            Text(note).font(.tj(11, weight: .semibold)).foregroundColor(TJ.mute).lineLimit(1)
+        }
+        .tip("**On your phone or tablet**: these sliders are moved there while it's connected, so this window keeps the room for the library.\n\nThey come back here when it disconnects. Choose what each device shows in its **gear menu** or in **Settings → Connect a phone**.")
+    }
+
     // MARK: Handoff lanes
 
-    /// The phone's lanes, with a slider each for mouse use and a Flick button.
-    /// With a phone connected the lanes are moved there, so here they only show where each band is.
-    private var phoneDrives: Bool { !m.devices.isEmpty }
-
+    /// The phone's lanes, with a slider each for mouse use and a Flick button. Shown only while
+    /// no phone or tablet is connected: with one, the lanes are there instead.
     private var handoffLanes: some View {
         VStack(alignment: .leading, spacing: 6) {
-            if phoneDrives {
-                HStack(spacing: 6) {
-                    Image(systemName: "iphone").foregroundColor(TJ.mute)
-                    Text("Moved from the phone").font(.tj(11, weight: .semibold)).foregroundColor(TJ.mute)
-                }
-            }
             ForEach(Self.bands, id: \.self) { band in
                 let v = m.lanes[band] ?? 0
                 HStack(spacing: 8) {
@@ -180,15 +220,12 @@ struct MixerPanel: View {
                     MixerSlider(value: v, color: TJ.band(band), axis: .horizontal, fill: .none, detent: 0.5,
                                 resetTo: m.mix.laneEnd(forDeck: m.outgoing), readout: laneReadout(v),
                                 tint: MixerSlider.blend(v)) { m.setLane(band, $0) }
-                        .allowsHitTesting(!phoneDrives)
                         .sliderTip("**\(band.rawValue.uppercased()) lane**: left is deck **A**, right is deck **B**. Drag to hand this band over.\n\n**Double-click** to send it back to the outgoing deck.")
                     Text("B").font(.tj(11, weight: .heavy)).foregroundColor(TJ.b)
-                    if !phoneDrives {
-                        Button("Flick") { m.flick(band) }.tjButton(TJ.band(band))
-                            .tip(m.ladder.timing == .free
-                                 ? "**Flick \(band.rawValue.uppercased())**: swap this band to the other deck **right now**.\n\nYour timing decides where it lands, so press it on the downbeat."
-                                 : "**Flick \(band.rawValue.uppercased())**: swap this band to the other deck exactly on the **next bar**, like flicking the lane on the phone.\n\nUse it on **LOW** for a clean bass swap on the downbeat.")
-                    }
+                    Button("Flick") { m.flick(band) }.tjButton(TJ.band(band))
+                        .tip(m.ladder.timing == .free
+                             ? "**Flick \(band.rawValue.uppercased())**: swap this band to the other deck **right now**.\n\nYour timing decides where it lands, so press it on the downbeat."
+                             : "**Flick \(band.rawValue.uppercased())**: swap this band to the other deck exactly on the **next bar**, like flicking the lane on the phone.\n\nUse it on **LOW** for a clean bass swap on the downbeat.")
                 }
             }
         }

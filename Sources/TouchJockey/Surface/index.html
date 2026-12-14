@@ -148,13 +148,123 @@ body{height:100vh;display:flex;flex-direction:column;gap:10px;
 /* Upright: the deck buttons get their own row. Sideways there's no height to spare, so they sit beside the crossfader. */
 .mxBottom{flex:none;display:flex;flex-direction:column;gap:10px}
 @media (orientation:landscape){.mxBottom{flex-direction:row;align-items:center}.mxBottom .xfRow{flex:1}.mxBottom .seg{width:min(340px,40%);height:54px}}
+/* Effects: one row per deck (side by side when the phone is sideways), under the lanes or the mixer.
+   A device given one deck shows only that deck's row. */
+.fx{flex:none;display:flex;gap:12px}
+.fxDeck{flex:1;display:flex;gap:6px;height:48px;min-width:0}
+.fxA #fxB,.fxB #fxA{display:none}
+.fxTag{flex:none;width:30px;border-radius:6px;display:flex;align-items:center;justify-content:center;font-weight:800;color:#0b0c0f;background:var(--c)}
+.fxDeck .mx{flex:2;min-width:0}
+.fxDeck .mx .mxVal{top:50%;transform:translateY(-50%);font-size:12.5px;font-weight:700;letter-spacing:.04em}
+.fxBtn{flex:1;min-width:0;border:2.5px solid var(--c);border-radius:6px;background:transparent;color:var(--c);
+  font:800 12px Inter,sans-serif;letter-spacing:.03em;padding:0 2px;line-height:1.1}
+.fxBtn small{display:block;font-size:10px;font-weight:700;opacity:.8}
+.fxBtn.on{background:var(--c);color:#0b0c0f}
+.fxBtn.off{opacity:.35}
+/* The echo's length: a number and "beats", narrower than the other buttons. */
+.fxBtn[data-fx=echoBeats]{flex:.6;font-size:15px}
+.menu .seg{height:48px}
+/* At the handoff level the deck buttons get their own row under the lanes or the effects
+   (the mixer, which holds them otherwise, is hidden). */
+.deckRow{flex:none;display:flex;flex-direction:column}.deckRow:empty{display:none}
+/* Sideways without the crossfader, the deck buttons take the whole row. */
+@media (orientation:landscape){.noCross .mxBottom .seg{width:auto;flex:1}}
+/* What this device shows, with two or more connected (state.devices[].show and .cross).
+   The lanes and the crossfader move both decks at once, so they show on one device only. */
+.noFx #fx,.noMix .strips,.noCross .xfRow,.midEmpty #lanes,.midEmpty #mixer{display:none}
+.crossNote{flex:1;display:none;align-items:center;justify-content:center;text-align:center;color:var(--mute);font-size:14px;padding:0 24px}
+.midEmpty.noFx .crossNote{display:flex}
+/* Effects with the screen to themselves: each deck's filter on top, its buttons under it. */
+.fxBig #fx{flex:1;flex-direction:column;justify-content:center;gap:16px}
+.fxBig .fxDeck{flex:1;display:grid;grid-template-columns:36px 1fr 1fr 1fr 1fr;grid-template-rows:1fr 1fr;gap:8px;height:auto;max-height:220px}
+.fxBig .fxTag{grid-row:1 / span 2;font-size:18px}
+.fxBig .fxDeck .mx{grid-column:2 / span 4}
+.fxBig .fxDeck .mx .mxVal{font-size:17px}
+.fxBig .fxBtn{font-size:15px}.fxBig .fxBtn small{font-size:12px}
+.menu .crossBtn[hidden]{display:none}
 @media (orientation:portrait){
+  .fx{flex-direction:column;gap:8px}
   .top{grid-template-columns:1fr 1fr;row-gap:8px}
   .mid{grid-column:1 / span 2;grid-row:2;flex-direction:row;justify-content:center;gap:12px}
   .trk.r{grid-column:2;grid-row:1}
   .oneDeck .top{grid-template-columns:1fr}
   .oneDeck .top .mid{grid-column:1;grid-row:2}
 }
+/* The Mac's window shows the tracks and what's playing, so the devices keep the room for the
+   controls: up here only the Start / Bring in button and the bars-to-drop countdown, and only
+   while there's one to show. */
+.top .trk,.top .headline{display:none}
+.top,.oneDeck .top{display:flex;justify-content:center;min-height:0}
+.top .mid,.oneDeck .top .mid{flex-direction:row;gap:12px}
+.bars:not(:has(i.on)){display:none}
+.top:not(:has(.action:not([hidden]))):not(:has(.bars i.on)){display:none}
+/* "All" (a big iPad as the whole controller): a transport row per deck on top, then the lanes
+   or the mixer for both decks, then both decks' effects. The header goes (the transport has it). */
+.transport{flex:none;display:none;gap:12px}
+.showAll .transport{display:flex}.showAll .top{display:none}
+.tpDeck{flex:1;display:flex;align-items:center;gap:8px;height:56px;min-width:0}
+.tpDeck .fxTag{width:34px;height:100%;font-size:18px}
+.tpBtn{flex:1;min-width:0;height:100%;border:2.5px solid var(--c);border-radius:8px;background:transparent;color:var(--c);
+  font:800 14px Inter,sans-serif;letter-spacing:.03em;padding:0 4px;line-height:1.1}
+.tpBtn.on{background:var(--c);color:#0b0c0f}
+.tpBtn:disabled{opacity:.3}
+/* Previous / Next match: a drawn chevron in the deck's colour, the same outline as the buttons. */
+.tpIcon{width:34px;height:34px;display:block;margin:auto;fill:none;stroke:currentColor;stroke-width:2.4;stroke-linejoin:round}
+.tpArw{display:inline-flex;align-items:center;gap:8px}
+.tpArrow{width:11px;height:18px;flex:none;fill:none;stroke:currentColor;stroke-width:3;stroke-linecap:round;stroke-linejoin:round}
+.tpBtn[hidden]{display:none}
+.tpBtn.play{flex:none;width:96px;font-size:20px}
+.tpDeck .tpBtn:not(.play){max-width:120px}
+/* "All" on a big iPad held sideways: the sliders stand upright, sized for one hand (about an
+   iPhone Pro Max held upright), centred, rather than stretched across the whole screen. */
+.showAll .lanes{flex:1;width:100%;max-width:420px;max-height:680px;margin:auto}
+.showAll .mixer{justify-content:center}
+.showAll .strips{flex:1;max-height:680px;justify-content:center;gap:0}
+.showAll .strip{flex:none;gap:6px}
+.showAll .ch{flex:none;width:88px;max-width:88px}
+.showAll .centreGap{width:48px}
+.showAll .mxBottom{justify-content:center}
+.showAll .mxBottom .xfRow{flex:none;width:min(820px,100%);align-self:center}
+.tpMid{flex:none;display:flex;flex-direction:column;gap:6px;width:120px}
+.tpMid .tpBtn{height:25px;font-size:12px}
+/* Landscape: each deck's whole column sits beside the sliders, deck A on the left and B on the
+   right. Its playback on top (a big PLAY, then SYNC, Next bar / Next phrase and Previous / Next
+   match in pairs), its effects under that. Play all / Stop all sit small over the middle. */
+@media (orientation:landscape){
+/* Each deck's effects in the free space beside the sliders, deck A on the left and B on the
+   right: an upright filter next to the sliders (up thins the track to its hats, down muffles it to
+   its bass), and the echo, its length, echo out and brake as big pads on the outside. */
+.showAll #fx{position:absolute;left:max(16px,env(safe-area-inset-left));right:max(16px,env(safe-area-inset-right));
+  top:86px;bottom:44px;justify-content:space-between;pointer-events:none}
+.showAll .fxDeck{flex:none;width:240px;height:auto;max-height:none;pointer-events:auto;display:grid;
+  grid-template-columns:1fr 104px;grid-template-rows:40px repeat(4,1fr);gap:10px}
+.showAll #fxB{grid-template-columns:104px 1fr}
+.showAll .fxDeck .fxTag{grid-column:1 / span 2;width:auto;font-size:18px}
+.showAll .fxDeck .mx{grid-column:2;grid-row:2 / span 4}
+.showAll #fxB .mx{grid-column:1}
+.showAll #fxA .fxBtn{grid-column:1}.showAll #fxB .fxBtn{grid-column:2}
+.showAll .fxDeck .mx .mxVal{font-size:14px}
+.showAll .fxBtn{font-size:15px}.showAll .fxBtn small{font-size:12px}
+.showAll .fxBtn[data-fx=echoBeats]{font-size:24px}
+.showAll .transport{position:absolute;left:max(16px,env(safe-area-inset-left));right:max(16px,env(safe-area-inset-right));
+  top:16px;justify-content:space-between;align-items:flex-start;pointer-events:none;z-index:2}
+.showAll .tpDeck{flex:none;width:240px;height:auto;pointer-events:auto;display:grid;gap:10px;align-items:stretch;
+  grid-template-columns:1fr 1fr;grid-template-rows:40px 80px 52px 60px 60px}
+.showAll .tpDeck .fxTag{grid-column:1 / span 2;width:auto;height:auto}
+.showAll .tpDeck .tpBtn{max-width:none;height:auto}
+.showAll .tpBtn.play{width:auto;font-size:30px}
+.showAll .tpDeck .tpBtn.play{grid-column:1 / span 2}
+.showAll .tpDeck .tpBtn[data-cmd=sync]{grid-column:1 / span 2}
+.showAll .tpDeck .tpBtn{font-size:15px}
+.showAll .tpMid{flex-direction:row;width:auto;pointer-events:auto}
+.showAll .tpMid .tpBtn{height:40px;width:110px;font-size:13px}
+.showAll #fx{top:374px}
+.showAll .fxDeck{grid-template-rows:repeat(4,1fr)}
+.showAll .fxDeck .fxTag{display:none}
+.showAll .fxDeck .mx{grid-row:1 / span 4}
+}
+/* The space left in each deck's row is the room for hot-cue pads, once cue points exist. */
+@media (orientation:portrait){.transport{flex-direction:column;gap:8px}.tpDeck{flex:none}.tpMid{flex-direction:row;width:auto}.tpMid .tpBtn{height:40px}}
 </style></head>
 <body>
 <div class="top">
@@ -166,12 +276,16 @@ body{height:100vh;display:flex;flex-direction:column;gap:10px;
   </div>
   <div class="trk r"><span class="tag" id="iTag" style="background:var(--B)">B</span><div style="min-width:0"><div class="t1" id="iTitle">No track</div><div class="t2" id="iMeta"></div></div></div>
 </div>
+<div class="transport" id="transport"></div>
 <div class="lanes" id="lanes"></div>
 <div class="mixer" id="mixer" hidden>
   <div class="strips"><div class="strip left" id="stripA"></div><div class="centreGap"></div><div class="strip right" id="stripB"></div></div>
   <div class="mxBottom"><div class="xfRow" id="xfRow"><b style="color:var(--A)">A</b><b style="color:var(--B)">B</b></div>
   <div class="seg" id="deckSeg" hidden><span id="myName"></span><button data-d="A" style="--c:var(--A)">A</button><button data-d="both" style="--c:var(--gold)">A+B</button><button data-d="B" style="--c:var(--B)">B</button></div></div>
 </div>
+<div class="crossNote" id="crossNote"></div>
+<div class="fx" id="fx"></div>
+<div class="deckRow" id="deckRow"></div>
 <div class="foot">
   <div class="beats" id="beats"><span id="barNo">BAR</span><i></i><i></i><i></i><i></i></div>
   <div class="footR">
@@ -181,8 +295,11 @@ body{height:100vh;display:flex;flex-direction:column;gap:10px;
 </div>
 <div class="menu" id="menu" hidden>
   <b>Touch Jockey</b>
-  <div class="row"><span>This device</span><span id="menuName">–</span></div>
+  <div class="row"><span>This device</span><span id="menuName"></span></div>
   <div class="row"><span>Laptop</span><span id="menuHost"></span></div>
+  <div class="seg" id="menuSeg" hidden><span>Deck</span><button data-d="A" style="--c:var(--A)">A</button><button data-d="both" style="--c:var(--gold)">A+B</button><button data-d="B" style="--c:var(--B)">B</button></div>
+  <div class="seg" id="showSeg" hidden><span>Shows</span><button data-s="mixer" style="--c:var(--gold)">Mixer</button><button data-s="both" style="--c:var(--gold)">Both</button><button data-s="effects" style="--c:var(--gold)">Effects</button><button data-s="all" style="--c:var(--gold)">All</button></div>
+  <button class="crossBtn" id="crossBtn" hidden>Put the crossfader here</button>
   <button id="reloadBtn">Reload</button>
   <button class="quiet" id="menuClose">Close</button>
 </div>
@@ -204,6 +321,8 @@ body{height:100vh;display:flex;flex-direction:column;gap:10px;
   <p><b>Flick</b> a lane and it swaps exactly on the next bar. Use it on LOWS for a clean bass swap.</p>
   <p><b>Two-finger tap</b> anywhere sends everything back to the track that is playing.</p>
   </div>
+  <p><b>Effects</b>, in the row at the bottom: drag <b>FILTER</b> left to muffle a track down to its bass, right to thin it to its hats (double-tap to reset). <b>ECHO</b> repeats it on the beat. <b>ECHO OUT</b> and <b>BRAKE</b> end a track at once; if the other deck is playing, it takes over.</p>
+  <p>With two phones, each shows one deck's effects: choose which in the gear menu.</p>
   <p class="close">Tap anywhere to close</p>
 </div>
 
@@ -213,11 +332,20 @@ const $ = id => document.getElementById(id);
 const lanes = {}; // band -> {el, v, dragging, armed}
 // Portrait: vertical lanes (three columns). Landscape: horizontal lanes.
 const portraitQuery = window.matchMedia("(orientation: portrait)");
+// "All" (a big iPad) keeps them upright sideways too: one hand's worth of upright sliders.
 let vertical = portraitQuery.matches;
 function applyOrientation() {
-  vertical = portraitQuery.matches;
+  vertical = portraitQuery.matches || document.body.classList.contains("showAll");
   document.body.classList.toggle("vertical", vertical);
   for (const b in lanes) renderLane(b);
+  // The big iPad held sideways stands each deck's filter upright too, next to the sliders.
+  const filterUp = document.body.classList.contains("showAll") && !portraitQuery.matches;
+  for (const id in MX) {
+    const c = MX[id]; if (c.kind !== "filter" || c.horiz === !filterUp) continue;
+    c.horiz = !filterUp; c.el.classList.toggle("horiz", c.horiz);
+    for (const k of [".mxLine", ".mxDet", ".mxVal"]) c.el.querySelector(k).removeAttribute("style");
+    renderControl(c);
+  }
 }
 portraitQuery.addEventListener("change", applyOrientation);
 let state = null, stateAt = 0, ws = null;
@@ -381,6 +509,8 @@ $("lanes").addEventListener("pointerdown", e => {
   lockScreenAwake();
 });
 
+// Per band, the animation frame due to send the lane's position (0 = none). A gesture's end
+// cancels it: sent after a flick, it would move the lane and cancel the flick.
 let pendingSend = {};
 $("lanes").addEventListener("pointermove", e => {
   const p = pointers.get(e.pointerId); if (!p) return;
@@ -394,8 +524,7 @@ $("lanes").addEventListener("pointermove", e => {
   L.armed = false;
   renderLane(p.band);
   if (!pendingSend[p.band]) {
-    pendingSend[p.band] = true;
-    requestAnimationFrame(() => { pendingSend[p.band] = false; send({ t: "lane", band: p.band, v: lanes[p.band].v }); });
+    pendingSend[p.band] = requestAnimationFrame(() => { pendingSend[p.band] = 0; send({ t: "lane", band: p.band, v: lanes[p.band].v }); });
   }
 });
 
@@ -408,6 +537,7 @@ function endPointer(e) {
     recentDowns = []; send({ t: "stable" });
   }
   if (L.dragging === e.pointerId) {
+    if (pendingSend[p.band]) { cancelAnimationFrame(pendingSend[p.band]); pendingSend[p.band] = 0; }
     // Flick: fast at release → the band jumps to the end it was thrown towards, on the next bar.
     // Speed over the last ~80 ms, in screen pixels a second (not lane lengths, so a long upright
     // lane needs no harder a flick). A finger that stopped before lifting isn't a flick.
@@ -481,13 +611,154 @@ for (const [deck, strip] of [["A", "stripA"], ["B", "stripB"]]) {
   if (deck === "A") vol();
 }
 mkControl($("xfRow"), { id: "xfade", kind: "xfade", v: 0.5 }, "", "--gold", true);
+// Effects row per deck: the filter (a centred level, like the crossfader) and three buttons.
+const FX_BTNS = [["echo", "ECHO"], ["echoBeats", "1"], ["echoOut", "ECHO OUT"], ["brake", "BRAKE"]];
+for (const deck of ["A", "B"]) {
+  const row = document.createElement("div");
+  row.className = "fxDeck"; row.id = `fx${deck}`; row.style.setProperty("--c", `var(--${deck})`);
+  row.innerHTML = `<span class="fxTag">${deck}</span>` + FX_BTNS.map(([k, label]) => `<button class="fxBtn" data-fx="${k}" data-d="${deck}">${label}</button>`).join("");
+  $("fx").appendChild(row);
+  const el = document.createElement("div");
+  el.className = "mx horiz"; el.style.setProperty("--c", `var(--${deck})`);
+  el.innerHTML = `<div class="mxFill"></div><div class="mxDet"></div><div class="mxLine"></div><div class="mxVal"></div>`;
+  row.insertBefore(el, row.children[1]);
+  el.dataset.id = `filter:${deck}`;
+  MX[el.dataset.id] = { id: el.dataset.id, kind: "filter", deck, v: 0.5, el, horiz: true, drag: null, lastTapUp: 0 };
+}
+function filterText(v) {
+  const x = Math.abs(v * 2 - 1);
+  if (x < 0.02) return "FILTER";
+  const hz = v < 0.5 ? 20000 * Math.pow(150 / 20000, x) : 25 * Math.pow(6000 / 25, x);
+  return `${v < 0.5 ? "LOW" : "HIGH"} ${hz < 1000 ? Math.round(hz) : (hz / 1000).toFixed(1) + "k"}`;
+}
+$("fx").addEventListener("pointerdown", e => {
+  const b = e.target.closest(".fxBtn"); if (!b) return;
+  e.preventDefault(); e.stopPropagation();
+  const fx = fxOf(b.dataset.d), deck = b.dataset.d;
+  if (b.dataset.fx === "echo") send({ t: "echo", deck, on: !fx.echo });
+  // The echo's length steps ½ → 1 → 2 → ½ beats on each tap.
+  else if (b.dataset.fx === "echoBeats") send({ t: "echoBeats", deck, beats: { 0.5: 1, 1: 2, 2: 0.5 }[fx.echoBeats || 1] });
+  else send({ t: b.dataset.fx, deck });
+});
+function fxOf(name) { return (((state && state.decks) || []).find(x => x.name === name) || {}).fx || {}; }
+function renderFx() {
+  for (const deck of ["A", "B"]) {
+    const d = ((state.decks || []).find(x => x.name === deck)) || {}, fx = d.fx || {};
+    const half = fx.echoBeats === 0.5 ? "½" : fx.echoBeats || 1;
+    for (const b of $(`fx${deck}`).querySelectorAll(".fxBtn")) {
+      const k = b.dataset.fx;
+      if (k === "echoBeats") { b.innerHTML = `${half}<small>BEAT${half === 2 ? "S" : ""}</small>`; continue; }
+      b.classList.toggle("on", k === "echo" ? !!fx.echo : k === "echoOut" ? !!fx.echoOut : !!fx.brake);
+      b.classList.toggle("off", k !== "echo" && (!d.playing || fx.echoOut || fx.brake));
+    }
+  }
+}
 for (const id in MX) renderControl(MX[id]);
 
+// ---- transport ("All") ----
+// A row per deck: PLAY/PAUSE, and on the waiting deck SYNC, Next bar, Next phrase and the
+// Previous / Next match buttons; Play all and Stop all between them.
+const TP = {};
+// Play / pause drawn as outlines in the deck's colour, like the match chevrons (the text
+// glyphs can come out as filled emoji on iOS).
+const PLAY_ICON = '<svg class="tpIcon" viewBox="0 0 24 24"><path d="M7 4.5v15l12-7.5z"/></svg>';
+const PAUSE_ICON = '<svg class="tpIcon" viewBox="0 0 24 24"><rect x="5.5" y="4.5" width="4.5" height="15" rx="1"/><rect x="14" y="4.5" width="4.5" height="15" rx="1"/></svg>';
+(() => {
+  const mk = (row, cmd, label, cls) => {
+    const b = document.createElement("button");
+    b.className = "tpBtn" + (cls ? " " + cls : ""); b.dataset.cmd = cmd; b.innerHTML = label;
+    row.appendChild(b); return b;
+  };
+  const mid = document.createElement("div"); mid.className = "tpMid";
+  for (const deck of ["A", "B"]) {
+    const row = document.createElement("div");
+    row.className = "tpDeck"; row.dataset.d = deck; row.style.setProperty("--c", `var(--${deck})`);
+    row.innerHTML = `<span class="fxTag">${deck}</span>`;
+    TP[deck] = {
+      play: mk(row, "toggle", PLAY_ICON, "play"),
+      sync: mk(row, "sync", "SYNC"),
+      bar: mk(row, "bar", "NEXT<br>BAR"),
+      phrase: mk(row, "phrase", "NEXT<br>PHRASE"),
+      prev: mk(row, "prevMatch", `<span class="tpArw"><svg class="tpArrow" viewBox="0 0 12 20"><path d="M10 2 2 10l8 8"/></svg><span>PREV<br>MATCH</span></span>`, "arw"),
+      next: mk(row, "match", `<span class="tpArw"><span>NEXT<br>MATCH</span><svg class="tpArrow" viewBox="0 0 12 20"><path d="M2 2l8 8-8 8"/></svg></span>`, "arw"),
+    };
+    $("transport").appendChild(row);
+    if (deck === "A") $("transport").appendChild(mid);
+  }
+  mid.style.setProperty("--c", "var(--gold)");
+  TP.playAll = mk(mid, "playAll", "PLAY ALL"); TP.playAll.style.setProperty("--c", "var(--sky)");
+  TP.stopAll = mk(mid, "stopAll", "STOP ALL"); TP.stopAll.style.setProperty("--c", "var(--rose)");
+})();
+$("transport").addEventListener("pointerdown", e => {
+  const b = e.target.closest(".tpBtn"); if (!b || b.disabled) return;
+  e.preventDefault(); e.stopPropagation();
+  const deck = (b.closest(".tpDeck") || {}).dataset?.d;
+  const cmd = b.dataset.cmd;
+  if (cmd === "bar") send({ t: "cue", every: 4 });
+  else if (cmd === "phrase") send({ t: "cue", every: 32 });
+  else send({ t: cmd, deck });
+});
+function renderTransport() {
+  if (!document.body.classList.contains("showAll")) return;
+  const tp = state.transport || {}, decks = Object.fromEntries((state.decks || []).map(x => [x.name, x]));
+  const out = decks[state.out] || {};
+  for (const name of ["A", "B"]) {
+    const d = decks[name] || {}, t = TP[name], waiting = name === state.in;
+    const icon = d.playing ? PAUSE_ICON : PLAY_ICON;
+    if (t.play.dataset.icon !== icon) { t.play.innerHTML = icon; t.play.dataset.icon = icon; }
+    t.play.classList.toggle("on", !!d.playing); t.play.disabled = !d.loaded;
+    t.sync.hidden = !waiting; t.sync.classList.toggle("on", !!tp.sync);
+    t.bar.hidden = t.phrase.hidden = !waiting;
+    t.bar.disabled = t.phrase.disabled = !d.loaded || !out.playing || !!d.playing;
+    t.prev.hidden = t.next.hidden = !waiting || !tp.match;
+    t.prev.disabled = !tp.canPrev; t.next.disabled = !tp.canMatch;
+  }
+  TP.playAll.disabled = !tp.canPlayAll;
+}
+
+// The filter's spring back to off, drawn over about 130 ms (the Mac sweeps the sound back
+// the same way), so neither the line nor the sound jumps. c.v is already off; c.disp is drawn.
+function glideBack(c, from) {
+  const t0 = performance.now(), dur = 130, gen = (c.glideGen = (c.glideGen || 0) + 1);
+  const step = now => {
+    if (c.glideGen !== gen || c.drag) { delete c.disp; return; }
+    const t = Math.min(1, (now - t0) / dur), k = 1 - Math.pow(1 - t, 3);   // ease out
+    c.disp = from + (0.5 - from) * k;
+    if (t >= 1) delete c.disp;
+    renderControl(c);
+    if (t < 1) requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
+}
 function renderControl(c) {
-  const el = c.el, v = c.v;
+  const el = c.el, v = c.disp ?? c.v;
   const at = x => `calc(${MX_INSET}px + (100% - ${2 * MX_INSET}px) * ${c.horiz ? x : 1 - x})`;
   const fill = el.querySelector(".mxFill"), line = el.querySelector(".mxLine"), val = el.querySelector(".mxVal"), det = el.querySelector(".mxDet");
-  if (c.horiz) {
+  if (c.kind === "filter" && !c.horiz) {
+    // Upright: up thins the track to its hats, down muffles it to its bass, off in the middle.
+    line.style.top = at(v); det.style.top = at(0.5);
+    const lo = Math.min(0.5, v), hi = Math.max(0.5, v);
+    fill.style.cssText = `left:0;right:0;top:${at(hi)};bottom:calc(100% - ${at(lo)})`;
+    val.textContent = filterText(v);
+    const off = Math.abs(v - 0.5) < 0.01;
+    line.style.display = det.style.display = off ? "none" : "";
+    // The readout sits on the half away from the indicator, so the line never runs through it.
+    Object.assign(val.style, off ? { top: "50%", bottom: "", transform: "translateY(-50%)" }
+      : v > 0.5 ? { top: "auto", bottom: "12px", transform: "" }
+      : { top: "12px", bottom: "", transform: "" });
+  } else if (c.kind === "filter") {
+    line.style.left = at(v); det.style.left = at(0.5);
+    const lo = Math.min(0.5, v), hi = Math.max(0.5, v);
+    fill.style.cssText = `top:0;bottom:0;left:${at(lo)};right:calc(100% - ${at(hi)})`;
+    val.textContent = filterText(v);
+    // Off, it reads FILTER in the middle with no indicator. On, the readout sits on the side away
+    // from the indicator, so the line never runs through it.
+    const off = Math.abs(v - 0.5) < 0.01;
+    line.style.display = det.style.display = off ? "none" : "";
+    Object.assign(val.style, off ? { textAlign: "center", paddingLeft: "0", paddingRight: "0" }
+      : v > 0.5 ? { textAlign: "left", paddingLeft: "10px", paddingRight: "0" }
+      : { textAlign: "right", paddingRight: "10px", paddingLeft: "0" });
+  } else if (c.horiz) {
     line.style.left = at(v); det.style.left = at(0.5);
     // A/B tint by position, like the lanes: blue towards A, orange towards B.
     fill.style.cssText = `inset:0;background:color-mix(in srgb, color-mix(in srgb, var(--A) ${Math.round((1 - v) * 100)}%, var(--B)) 24%, transparent)`;
@@ -514,6 +785,7 @@ function renderControl(c) {
 function sendControl(c) {
   const deck = c.deck;
   if (c.kind === "eq") send({ t: "eq", deck, band: c.band, v: c.v });
+  else if (c.kind === "filter") send({ t: "filter", deck, v: c.v * 2 - 1 });
   else if (c.kind === "vol") send({ t: "volume", deck, v: c.v });
   else send({ t: "xfade", v: c.v });
 }
@@ -533,11 +805,51 @@ function deviceKind() {
 let myDeck = "both";
 function renderDeckChoice() {
   const devs = state.devices || [], me = devs.find(d => d.id === deviceId);
-  const split = mixerMode && devs.length >= 2 && !!me;
-  $("deckSeg").hidden = !split;
+  // "All": this device is the whole controller (both decks, the transport, the lanes or the
+  // mixer, the effects), so it has no deck to choose.
+  const all = !!me && me.show === "all";
+  if (document.body.classList.contains("showAll") !== all) {
+    document.body.classList.toggle("showAll", all);
+    applyOrientation();
+  }
+  const multi = devs.length >= 2 && !!me && !all, split = mixerMode && multi;
+  // The deck buttons show on the main screen whenever two or more devices are connected, at
+  // every level: under the crossfader on the mixer, in their own row at the handoff level.
+  const seg = $("deckSeg"), home = mixerMode ? document.querySelector(".mxBottom") : $("deckRow");
+  if (seg.parentNode !== home) home.appendChild(seg);
+  seg.hidden = !multi;
+  $("menuSeg").hidden = !multi;
+  // What this device shows. The lanes and the crossfader go on one device only ("cross").
+  // At the handoff level a deck has no mixer channel (it comes with the mixer level), so a
+  // device set to Mixer without the lanes shows its deck's effects rather than an empty screen.
+  let show = multi ? me.show || "both" : "both";
+  const cross = multi ? me.cross !== false : true;   // "All" always has them (the Mac moves them there)
+  if (!mixerMode && !cross && show === "mixer") show = "effects";
+  const midEmpty = !cross && (!mixerMode || show === "effects");
+  const cls = document.body.classList;
+  cls.toggle("noFx", show === "mixer"); cls.toggle("noMix", show === "effects"); cls.toggle("noCross", !cross);
+  cls.toggle("midEmpty", midEmpty); cls.toggle("fxBig", midEmpty && show !== "mixer");
+  const crossName = ((devs.find(d => d.cross) || {}).name) || "the other device";
+  $("crossNote").textContent = `The ${mixerMode ? "crossfader is" : "lanes are"} on ${crossName}. Choose Both or Effects in the gear menu to show effects here.`;
+  // Shows: Mixer, Both or Effects split the controls between devices; All makes this one the
+  // whole controller, which a lone device (a big iPad) can choose too.
+  const others = devs.length >= 2;
+  $("showSeg").hidden = !me;
+  document.querySelectorAll("#showSeg button").forEach(b => {
+    b.hidden = !others && (b.dataset.s === "mixer" || b.dataset.s === "effects");
+    b.classList.toggle("on", b.dataset.s === (me ? me.show || "both" : "both") || (!others && !all && b.dataset.s === "both"));
+  });
+  $("crossBtn").hidden = !multi || cross;
+  $("crossBtn").textContent = mixerMode ? "Put the crossfader here" : "Put the lanes here";
+  // Effects follow this device's deck at every level.
+  const fxDeck = multi ? me.deck : "both";
+  document.body.classList.toggle("fxA", fxDeck === "A");
+  document.body.classList.toggle("fxB", fxDeck === "B");
+  document.querySelectorAll("#menuSeg button").forEach(b => b.classList.toggle("on", b.dataset.d === fxDeck));
   const deck = split ? me.deck : "both";
   if (me) $("myName").textContent = me.name;
-  document.querySelectorAll("#deckSeg button").forEach(b => b.classList.toggle("on", b.dataset.d === deck));
+  // The buttons light this device's deck at every level; `deck` only sets the mixer's layout.
+  document.querySelectorAll("#deckSeg button").forEach(b => b.classList.toggle("on", b.dataset.d === fxDeck));
   if (deck !== myDeck) {
     myDeck = deck;
     document.body.classList.toggle("oneDeck", deck !== "both");
@@ -545,10 +857,15 @@ function renderDeckChoice() {
     document.body.classList.toggle("deckB", deck === "B");
   }
 }
-$("deckSeg").addEventListener("pointerdown", e => {
+for (const seg of ["deckSeg", "menuSeg"]) $(seg).addEventListener("pointerdown", e => {
   const b = e.target.closest("button"); if (!b) return;
   e.stopPropagation(); send({ t: "assign", deck: b.dataset.d });
 });
+$("showSeg").addEventListener("pointerdown", e => {
+  const b = e.target.closest("button"); if (!b) return;
+  e.stopPropagation(); send({ t: "show", show: b.dataset.s });
+});
+$("crossBtn").addEventListener("click", () => send({ t: "crossHere" }));
 function renderMixer() {
   const m = !!(state.ladder && state.ladder.blend === "mixer");
   if (m !== mixerMode) {
@@ -562,16 +879,19 @@ function renderMixer() {
     if (!c.drag) {
       if (c.kind === "eq") c.v = ((state.eq || [])[c.deck === "B" ? 1 : 0] || {})[c.band] ?? 0.5;
       else if (c.kind === "vol") c.v = (state.volume || [])[c.deck === "B" ? 1 : 0] ?? 1;
+      else if (c.kind === "filter") c.v = ((fxOf(c.deck).filter ?? 0) + 1) / 2;
       else c.v = state.xfade ?? 0.5;
     }
     renderControl(c);
   }
   renderDeckChoice();
+  renderFx();
+  renderTransport();
 }
 
 const mxPointers = new Map(); // pointerId -> {c, start, v0, len, moved, t0}
 let mxPending = {};
-$("mixer").addEventListener("pointerdown", e => {
+function mxDown(e) {
   const el = e.target.closest(".mx"); if (!el) return;
   e.preventDefault();
   const c = MX[el.dataset.id]; if (c.drag) return;   // one finger per control
@@ -582,8 +902,8 @@ $("mixer").addEventListener("pointerdown", e => {
   send({ t: "grab", control: c.id });
   renderControl(c);
   lockScreenAwake();
-});
-$("mixer").addEventListener("pointermove", e => {
+}
+function mxMove(e) {
   const p = mxPointers.get(e.pointerId); if (!p) return;
   e.preventDefault();
   const c = p.c, pos = c.horiz ? e.clientX : e.clientY;
@@ -597,7 +917,7 @@ $("mixer").addEventListener("pointermove", e => {
     mxPending[c.id] = true;
     requestAnimationFrame(() => { mxPending[c.id] = false; sendControl(c); });
   }
-});
+}
 function mxEnd(e) {
   const p = mxPointers.get(e.pointerId); if (!p) return;
   mxPointers.delete(e.pointerId);
@@ -607,13 +927,20 @@ function mxEnd(e) {
     if (now - c.lastTapUp < 350) { c.v = c.kind === "vol" ? 1 : 0.5; c.lastTapUp = 0; }
     else c.lastTapUp = now;
   }
+  // The filter is a momentary sweep: it holds only while touched and springs back to off on release.
+  if (c.kind === "filter") { glideBack(c, c.v); c.v = 0.5; }
   sendControl(c);
   c.drag = null;
   send({ t: "release", control: c.id });
   renderControl(c);
 }
-$("mixer").addEventListener("pointerup", mxEnd);
-$("mixer").addEventListener("pointercancel", mxEnd);
+for (const box of [$("mixer"), $("fx")]) {
+  box.addEventListener("pointerdown", mxDown);
+  box.addEventListener("pointermove", mxMove);
+  box.addEventListener("pointerup", mxEnd);
+  box.addEventListener("pointercancel", mxEnd);
+  box.addEventListener("lostpointercapture", mxEnd);
+}
 
 // ---- stuck touches ----
 // A control stays held until its finger's pointerup or pointercancel. iOS sometimes sends
@@ -626,17 +953,44 @@ function releaseAll() {
   for (const id of [...mxPointers.keys()]) mxEnd({ pointerId: id });
 }
 $("lanes").addEventListener("lostpointercapture", endPointer);
-$("mixer").addEventListener("lostpointercapture", mxEnd);
 for (const t of ["touchend", "touchcancel"]) {
   window.addEventListener(t, e => { if (e.touches.length === 0) setTimeout(releaseAll, 0); }, { passive: true });
 }
 document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") releaseAll(); });
 
-// Keep the screen (and its Wi-Fi radio) awake while playing, where the browser allows it.
-let wakeLock = null;
-async function lockScreenAwake() {
-  try { if (!wakeLock && navigator.wakeLock) wakeLock = await navigator.wakeLock.request("screen"); } catch (_) {}
+// Keep the screen (and its Wi-Fi radio) awake while the page is open, so the phone never drops
+// to the lock screen mid-set. The Screen Wake Lock is only given to https pages, and the Mac
+// serves this one over plain http, so there a tiny silent looping video does it instead (the
+// NoSleep.js trick, MIT, Rich Tibbett). Playing it needs a tap, so every tap makes sure it runs.
+const SLEEP_WEBM = "data:video/webm;base64,GkXfowEAAAAAAAAfQoaBAUL3gQFC8oEEQvOBCEKChHdlYm1Ch4EEQoWBAhhTgGcBAAAAAAAVkhFNm3RALE27i1OrhBVJqWZTrIHfTbuMU6uEFlSua1OsggEwTbuMU6uEHFO7a1OsghV17AEAAAAAAACkAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAVSalmAQAAAAAAAEUq17GDD0JATYCNTGF2ZjU1LjMzLjEwMFdBjUxhdmY1NS4zMy4xMDBzpJBlrrXf3DCDVB8KcgbMpcr+RImIQJBgAAAAAAAWVK5rAQAAAAAAD++uAQAAAAAAADLXgQFzxYEBnIEAIrWcg3VuZIaFVl9WUDiDgQEj44OEAmJaAOABAAAAAAAABrCBsLqBkK4BAAAAAAAPq9eBAnPFgQKcgQAitZyDdW5khohBX1ZPUkJJU4OBAuEBAAAAAAAAEZ+BArWIQOdwAAAAAABiZIEgY6JPbwIeVgF2b3JiaXMAAAAAAoC7AAAAAAAAgLUBAAAAAAC4AQN2b3JiaXMtAAAAWGlwaC5PcmcgbGliVm9yYmlzIEkgMjAxMDExMDEgKFNjaGF1ZmVudWdnZXQpAQAAABUAAABlbmNvZGVyPUxhdmM1NS41Mi4xMDIBBXZvcmJpcyVCQ1YBAEAAACRzGCpGpXMWhBAaQlAZ4xxCzmvsGUJMEYIcMkxbyyVzkCGkoEKIWyiB0JBVAABAAACHQXgUhIpBCCGEJT1YkoMnPQghhIg5eBSEaUEIIYQQQgghhBBCCCGERTlokoMnQQgdhOMwOAyD5Tj4HIRFOVgQgydB6CCED0K4moOsOQghhCQ1SFCDBjnoHITCLCiKgsQwuBaEBDUojILkMMjUgwtCiJqDSTX4GoRnQXgWhGlBCCGEJEFIkIMGQcgYhEZBWJKDBjm4FITLQagahCo5CB+EIDRkFQCQAACgoiiKoigKEBqyCgDIAAAQQFEUx3EcyZEcybEcCwgNWQUAAAEACAAAoEiKpEiO5EiSJFmSJVmSJVmS5omqLMuyLMuyLMsyEBqyCgBIAABQUQxFcRQHCA1ZBQBkAAAIoDiKpViKpWiK54iOCISGrAIAgAAABAAAEDRDUzxHlETPVFXXtm3btm3btm3btm3btm1blmUZCA1ZBQBAAAAQ0mlmqQaIMAMZBkJDVgEACAAAgBGKMMSA0JBVAABAAACAGEoOogmtOd+c46BZDppKsTkdnEi1eZKbirk555xzzsnmnDHOOeecopxZDJoJrTnnnMSgWQqaCa0555wnsXnQmiqtOeeccc7pYJwRxjnnnCateZCajbU555wFrWmOmkuxOeecSLl5UptLtTnnnHPOOeecc84555zqxekcnBPOOeecqL25lpvQxTnnnE/G6d6cEM4555xzzjnnnHPOOeecIDRkFQAABABAEIaNYdwpCNLnaCBGEWIaMulB9+gwCRqDnELq0ehopJQ6CCWVcVJKJwgNWQUAAAIAQAghhRRSSCGFFFJIIYUUYoghhhhyyimnoIJKKqmooowyyyyzzDLLLLPMOuyssw47DDHEEEMrrcRSU2011lhr7jnnmoO0VlprrbVSSimllFIKQkNWAQAgAAAEQgYZZJBRSCGFFGKIKaeccgoqqIDQkFUAACAAgAAAAABP8hzRER3RER3RER3RER3R8RzPESVREiVREi3TMjXTU0VVdWXXlnVZt31b2IVd933d933d+HVhWJZlWZZlWZZlWZZlWZZlWZYgNGQVAAACAAAghBBCSCGFFFJIKcYYc8w56CSUEAgNWQUAAAIACAAAAHAUR3EcyZEcSbIkS9IkzdIsT/M0TxM9URRF0zRV0RVdUTdtUTZl0zVdUzZdVVZtV5ZtW7Z125dl2/d93/d93/d93/d93/d9XQdCQ1YBABIAADqSIymSIimS4ziOJElAaMgqAEAGAEAAAIriKI7jOJIkSZIlaZJneZaomZrpmZ4qqkBoyCoAABAAQAAAAAAAAIqmeIqpeIqoeI7oiJJomZaoqZoryqbsuq7ruq7ruq7ruq7ruq7ruq7ruq7ruq7ruq7ruq7ruq7ruq4LhIasAgAkAAB0JEdyJEdSJEVSJEdygNCQVQCADACAAAAcwzEkRXIsy9I0T/M0TxM90RM901NFV3SB0JBVAAAgAIAAAAAAAAAMybAUy9EcTRIl1VItVVMt1VJF1VNVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVN0zRNEwgNWQkAkAEAkBBTLS3GmgmLJGLSaqugYwxS7KWxSCpntbfKMYUYtV4ah5RREHupJGOKQcwtpNApJq3WVEKFFKSYYyoVUg5SIDRkhQAQmgHgcBxAsixAsiwAAAAAAAAAkDQN0DwPsDQPAAAAAAAAACRNAyxPAzTPAwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABA0jRA8zxA8zwAAAAAAAAA0DwP8DwR8EQRAAAAAAAAACzPAzTRAzxRBAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABA0jRA8zxA8zwAAAAAAAAAsDwP8EQR0DwRAAAAAAAAACzPAzxRBDzRAwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAEAAAEOAAABBgIRQasiIAiBMAcEgSJAmSBM0DSJYFTYOmwTQBkmVB06BpME0AAAAAAAAAAAAAJE2DpkHTIIoASdOgadA0iCIAAAAAAAAAAAAAkqZB06BpEEWApGnQNGgaRBEAAAAAAAAAAAAAzzQhihBFmCbAM02IIkQRpgkAAAAAAAAAAAAAAAAAAAAAAAAAAAAACAAAGHAAAAgwoQwUGrIiAIgTAHA4imUBAIDjOJYFAACO41gWAABYliWKAABgWZooAgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAIAAAYcAAACDChDBQashIAiAIAcCiKZQHHsSzgOJYFJMmyAJYF0DyApgFEEQAIAAAocAAACLBBU2JxgEJDVgIAUQAABsWxLE0TRZKkaZoniiRJ0zxPFGma53meacLzPM80IYqiaJoQRVE0TZimaaoqME1VFQAAUOAAABBgg6bE4gCFhqwEAEICAByKYlma5nmeJ4qmqZokSdM8TxRF0TRNU1VJkqZ5niiKommapqqyLE3zPFEURdNUVVWFpnmeKIqiaaqq6sLzPE8URdE0VdV14XmeJ4qiaJqq6roQRVE0TdNUTVV1XSCKpmmaqqqqrgtETxRNU1Vd13WB54miaaqqq7ouEE3TVFVVdV1ZBpimaaqq68oyQFVV1XVdV5YBqqqqruu6sgxQVdd1XVmWZQCu67qyLMsCAAAOHAAAAoygk4wqi7DRhAsPQKEhKwKAKAAAwBimFFPKMCYhpBAaxiSEFEImJaXSUqogpFJSKRWEVEoqJaOUUmopVRBSKamUCkIqJZVSAADYgQMA2IGFUGjISgAgDwCAMEYpxhhzTiKkFGPOOScRUoox55yTSjHmnHPOSSkZc8w556SUzjnnnHNSSuacc845KaVzzjnnnJRSSuecc05KKSWEzkEnpZTSOeecEwAAVOAAABBgo8jmBCNBhYasBABSAQAMjmNZmuZ5omialiRpmud5niiapiZJmuZ5nieKqsnzPE8URdE0VZXneZ4oiqJpqirXFUXTNE1VVV2yLIqmaZqq6rowTdNUVdd1XZimaaqq67oubFtVVdV1ZRm2raqq6rqyDFzXdWXZloEsu67s2rIAAPAEBwCgAhtWRzgpGgssNGQlAJABAEAYg5BCCCFlEEIKIYSUUggJAAAYcAAACDChDBQashIASAUAAIyx1lprrbXWQGettdZaa62AzFprrbXWWmuttdZaa6211lJrrbXWWmuttdZaa6211lprrbXWWmuttdZaa6211lprrbXWWmuttdZaa6211lprrbXWWmstpZRSSimllFJKKaWUUkoppZRSSgUA+lU4APg/2LA6wknRWGChISsBgHAAAMAYpRhzDEIppVQIMeacdFRai7FCiDHnJKTUWmzFc85BKCGV1mIsnnMOQikpxVZjUSmEUlJKLbZYi0qho5JSSq3VWIwxqaTWWoutxmKMSSm01FqLMRYjbE2ptdhqq7EYY2sqLbQYY4zFCF9kbC2m2moNxggjWywt1VprMMYY3VuLpbaaizE++NpSLDHWXAAAd4MDAESCjTOsJJ0VjgYXGrISAAgJACAQUooxxhhzzjnnpFKMOeaccw5CCKFUijHGnHMOQgghlIwx5pxzEEIIIYRSSsaccxBCCCGEkFLqnHMQQgghhBBKKZ1zDkIIIYQQQimlgxBCCCGEEEoopaQUQgghhBBCCKmklEIIIYRSQighlZRSCCGEEEIpJaSUUgohhFJCCKGElFJKKYUQQgillJJSSimlEkoJJYQSUikppRRKCCGUUkpKKaVUSgmhhBJKKSWllFJKIYQQSikFAAAcOAAABBhBJxlVFmGjCRcegEJDVgIAZAAAkKKUUiktRYIipRikGEtGFXNQWoqocgxSzalSziDmJJaIMYSUk1Qy5hRCDELqHHVMKQYtlRhCxhik2HJLoXMOAAAAQQCAgJAAAAMEBTMAwOAA4XMQdAIERxsAgCBEZohEw0JweFAJEBFTAUBigkIuAFRYXKRdXECXAS7o4q4DIQQhCEEsDqCABByccMMTb3jCDU7QKSp1IAAAAAAADADwAACQXAAREdHMYWRobHB0eHyAhIiMkAgAAAAAABcAfAAAJCVAREQ0cxgZGhscHR4fICEiIyQBAIAAAgAAAAAggAAEBAQAAAAAAAIAAAAEBB9DtnUBAAAAAAAEPueBAKOFggAAgACjzoEAA4BwBwCdASqwAJAAAEcIhYWIhYSIAgIABhwJ7kPfbJyHvtk5D32ych77ZOQ99snIe+2TkPfbJyHvtk5D32ych77ZOQ99YAD+/6tQgKOFggADgAqjhYIAD4AOo4WCACSADqOZgQArADECAAEQEAAYABhYL/QACIBDmAYAAKOFggA6gA6jhYIAT4AOo5mBAFMAMQIAARAQABgAGFgv9AAIgEOYBgAAo4WCAGSADqOFggB6gA6jmYEAewAxAgABEBAAGAAYWC/0AAiAQ5gGAACjhYIAj4AOo5mBAKMAMQIAARAQABgAGFgv9AAIgEOYBgAAo4WCAKSADqOFggC6gA6jmYEAywAxAgABEBAAGAAYWC/0AAiAQ5gGAACjhYIAz4AOo4WCAOSADqOZgQDzADECAAEQEAAYABhYL/QACIBDmAYAAKOFggD6gA6jhYIBD4AOo5iBARsAEQIAARAQFGAAYWC/0AAiAQ5gGACjhYIBJIAOo4WCATqADqOZgQFDADECAAEQEAAYABhYL/QACIBDmAYAAKOFggFPgA6jhYIBZIAOo5mBAWsAMQIAARAQABgAGFgv9AAIgEOYBgAAo4WCAXqADqOFggGPgA6jmYEBkwAxAgABEBAAGAAYWC/0AAiAQ5gGAACjhYIBpIAOo4WCAbqADqOZgQG7ADECAAEQEAAYABhYL/QACIBDmAYAAKOFggHPgA6jmYEB4wAxAgABEBAAGAAYWC/0AAiAQ5gGAACjhYIB5IAOo4WCAfqADqOZgQILADECAAEQEAAYABhYL/QACIBDmAYAAKOFggIPgA6jhYICJIAOo5mBAjMAMQIAARAQABgAGFgv9AAIgEOYBgAAo4WCAjqADqOFggJPgA6jmYECWwAxAgABEBAAGAAYWC/0AAiAQ5gGAACjhYICZIAOo4WCAnqADqOZgQKDADECAAEQEAAYABhYL/QACIBDmAYAAKOFggKPgA6jhYICpIAOo5mBAqsAMQIAARAQABgAGFgv9AAIgEOYBgAAo4WCArqADqOFggLPgA6jmIEC0wARAgABEBAUYABhYL/QACIBDmAYAKOFggLkgA6jhYIC+oAOo5mBAvsAMQIAARAQABgAGFgv9AAIgEOYBgAAo4WCAw+ADqOZgQMjADECAAEQEAAYABhYL/QACIBDmAYAAKOFggMkgA6jhYIDOoAOo5mBA0sAMQIAARAQABgAGFgv9AAIgEOYBgAAo4WCA0+ADqOFggNkgA6jmYEDcwAxAgABEBAAGAAYWC/0AAiAQ5gGAACjhYIDeoAOo4WCA4+ADqOZgQObADECAAEQEAAYABhYL/QACIBDmAYAAKOFggOkgA6jhYIDuoAOo5mBA8MAMQIAARAQABgAGFgv9AAIgEOYBgAAo4WCA8+ADqOFggPkgA6jhYID+oAOo4WCBA+ADhxTu2sBAAAAAAAAEbuPs4EDt4r3gQHxghEr8IEK";
+const SLEEP_MP4 = "data:video/mp4;base64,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";
+let wakeLock = null, sleepVideo = null;
+function awakeVideo() {
+  if (!sleepVideo) {
+    const v = sleepVideo = document.createElement("video");
+    v.setAttribute("playsinline", ""); v.setAttribute("title", "");
+    Object.assign(v.style, { position: "fixed", left: "0", top: "0", width: "1px", height: "1px", opacity: "0", pointerEvents: "none" });
+    for (const [type, src] of [["webm", SLEEP_WEBM], ["mp4", SLEEP_MP4]]) {
+      const el = document.createElement("source"); el.type = `video/${type}`; el.src = src; v.appendChild(el);
+    }
+    // The webm is shorter than a second and loops; the mp4 is kept from ever reaching its end.
+    v.addEventListener("loadedmetadata", () => {
+      if (v.duration <= 1) v.setAttribute("loop", "");
+      else v.addEventListener("timeupdate", () => { if (v.currentTime > 0.5) v.currentTime = Math.random(); });
+    });
+    document.body.appendChild(v);
+  }
+  if (sleepVideo.paused) sleepVideo.play().catch(() => {});
 }
+async function lockScreenAwake() {
+  if (window.isSecureContext && navigator.wakeLock) {
+    try { if (!wakeLock) { wakeLock = await navigator.wakeLock.request("screen"); wakeLock.addEventListener("release", () => { wakeLock = null; }); } return; }
+    catch (_) { wakeLock = null; }
+  }
+  awakeVideo();
+}
+// Any tap anywhere starts it (the first one is what the browser needs); coming back to the page restarts it.
+document.addEventListener("pointerdown", () => lockScreenAwake(), true);
 document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") { wakeLock = null; lockScreenAwake(); } });
 
 // iOS home-screen web apps report a wrong 100vh (leaving a black band at the bottom),

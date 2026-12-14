@@ -101,6 +101,12 @@ public struct Crates: Codable, Equatable {
         has(path, tag: name) ? untag(path, name) : tag(path, name)
     }
 
+    /// Takes a track out of every crate and drops all its tags, for a track deleted from the library.
+    public mutating func forget(_ path: String) {
+        for i in crates.indices { crates[i].paths.removeAll { $0 == path } }
+        tags[path] = nil
+    }
+
     /// Every tag to offer: the starter tags, then the user's own, alphabetically.
     public var allTags: [String] {
         let own = Set(tags.values.joined()).subtracting(Self.starterTags)

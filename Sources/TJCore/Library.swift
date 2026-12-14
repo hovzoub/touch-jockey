@@ -19,10 +19,22 @@ public struct LibraryTrack: Codable, Identifiable, Hashable {
     /// another in `GenreOverrides`.
     public var genre: String?
     public var modified: Date
-    /// Which `LibraryStore.tagsVersion` read the tags; older entries are read again.
+    /// When the file arrived in the music folder (Finder's "Date Added"), for the library's
+    /// **New** list. Nil in caches written before it was recorded, until the next scan.
+    public var added: Date?
+    /// Which `LibraryStore.tagsVersion` read the tags; older entries are read again. Nil for a
+    /// track known only from a `RemoteSource` listing, whose tags are read once it's fetched.
     public var tagsVersion: Int?
+    /// File size in bytes. With `modified`, the key to the track's analysis (`stamp`).
+    public var size: Int?
+    /// The `RemoteSource` has this file (same size), so its audio can be fetched when it isn't on
+    /// this Mac, and the copy here may be deleted to save space. Nil or false: only on this Mac.
+    public var onRemote: Bool?
 
     public var url: URL { URL(fileURLWithPath: path) }
+
+    /// What the analysis cache knows this track by, whether or not its audio is on this Mac.
+    public var stamp: AnalysisCache.Stamp? { size.map { AnalysisCache.Stamp(size: $0, modified: modified) } }
 }
 
 /// Scans a music folder, reads tags, and keeps a cache so later launches are instant.
@@ -41,19 +53,36 @@ public final class LibraryStore {
     private let cacheURL: URL
     private let overridesURL: URL
     public private(set) var genreOverrides: GenreOverrides
+    public private(set) var detailOverrides: DetailOverrides
+    private let detailsURL: URL
+    /// Tracks the user deleted from the library whose file is still around (on the music server):
+    /// NFC path → file size. The scan skips them, until a file of another size turns up there.
+    public private(set) var removed: [String: Int] = [:]
+    private let removedURL: URL
 
-    /// Every track, with the user's genre overrides applied.
-    public var tracks: [LibraryTrack] { stored.map(genreOverrides.apply) }
+    /// Every track, with the user's genre and detail overrides applied.
+    public var tracks: [LibraryTrack] { stored.map(overridden) }
 
-    public init(overridesURL: URL = GenreOverrides.defaultURL) {
+    /// A track as the user sees it: their genre, title, artist and album over the file's.
+    private func overridden(_ t: LibraryTrack) -> LibraryTrack { detailOverrides.apply(genreOverrides.apply(t)) }
+
+    /// `cacheURL`: where the track cache lives; tests pass a temporary file.
+    public init(overridesURL: URL = GenreOverrides.defaultURL, detailsURL: URL = DetailOverrides.defaultURL, cacheURL: URL? = nil,
+                removedURL: URL? = nil) {
         self.overridesURL = overridesURL
+        self.detailsURL = detailsURL
         genreOverrides = GenreOverrides.load(from: overridesURL)
+        detailOverrides = DetailOverrides.load(from: detailsURL)
         let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("TouchJockey", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        self.removedURL = removedURL ?? dir.appendingPathComponent("removed-tracks.json")
+        if let data = try? Data(contentsOf: self.removedURL), let r = try? JSONDecoder().decode([String: Int].self, from: data) {
+            removed = r
+        }
         // Bump the version when the cached fields or how they are derived change.
-        cacheURL = dir.appendingPathComponent("library-v2.json")
-        if let data = try? Data(contentsOf: cacheURL),
+        self.cacheURL = cacheURL ?? dir.appendingPathComponent("library-v2.json")
+        if let data = try? Data(contentsOf: self.cacheURL),
            let cached = try? JSONDecoder().decode([LibraryTrack].self, from: data) {
             stored = cached
             byPath = Dictionary(cached.map { ($0.path, $0) }, uniquingKeysWith: { a, _ in a })
@@ -63,34 +92,155 @@ public final class LibraryStore {
     /// Walks `root` and returns the up-to-date track list. Tags are read only for new or changed files.
     /// Runs synchronously; call it off the main thread. Reads the genre overrides file again,
     /// so a rescan picks up edits to it.
-    public func scan(root: URL, progress: ((Int) -> Void)? = nil) -> [LibraryTrack] {
+    ///
+    /// With a `remote` source, the remote files join the list too, at their paths in its mirror
+    /// folder, whether or not their audio is on this Mac. `listing` is the remote folder as just
+    /// listed; nil when the host can't be reached, and then the remote tracks of the last scan stay.
+    public func scan(root: URL, remote: RemoteSource? = nil, listing: [RemoteSource.Entry]? = nil,
+                     progress: ((Int) -> Void)? = nil) -> [LibraryTrack] {
         genreOverrides = GenreOverrides.load(from: overridesURL)
+        detailOverrides = DetailOverrides.load(from: detailsURL)
         var found: [LibraryTrack] = []
-        let keys: [URLResourceKey] = [.contentModificationDateKey, .isRegularFileKey, .isDirectoryKey]
-        guard let walker = FileManager.default.enumerator(at: root, includingPropertiesForKeys: keys,
-                                                          options: [.skipsHiddenFiles, .skipsPackageDescendants]) else { return [] }
-        for case let url as URL in walker {
-            // Never look inside Apple Music's or iTunes' own library folders: macOS guards them
-            // with a media-library permission prompt, and they aren't DJ files anyway.
-            if Self.isProtectedMediaFolder(url) { walker.skipDescendants(); continue }
-            guard Self.audioExtensions.contains(url.pathExtension.lowercased()),
-                  let values = try? url.resourceValues(forKeys: Set(keys)), values.isRegularFile == true else { continue }
-            let modified = values.contentModificationDate ?? .distantPast
-            if let known = byPath[url.path], known.modified == modified, known.tagsVersion == Self.tagsVersion {
-                found.append(known)
-            } else {
-                var t = Self.readTags(url, modified: modified)
-                // The same file with only its tags read again: keep its analysis.
-                if let known = byPath[url.path], known.modified == modified { t.bpm = known.bpm; t.bpmConfidence = known.bpmConfidence; t.key = known.key }
-                found.append(t)
+        let keys: [URLResourceKey] = [.contentModificationDateKey, .addedToDirectoryDateKey, .creationDateKey,
+                                      .isRegularFileKey, .isDirectoryKey, .fileSizeKey]
+        // The remote source's mirror folder too, when it isn't inside the library folder.
+        var roots = [root]
+        if let mirror = remote?.localRoot, !mirror.standardizedFileURL.path.hasPrefix(root.standardizedFileURL.path + "/"),
+           mirror.standardizedFileURL.path != root.standardizedFileURL.path { roots.append(mirror) }
+        for walkRoot in roots {
+            guard let walker = FileManager.default.enumerator(at: walkRoot, includingPropertiesForKeys: keys,
+                                                              options: [.skipsHiddenFiles, .skipsPackageDescendants]) else { continue }
+            for case let url as URL in walker {
+                // Never look inside Apple Music's or iTunes' own library folders: macOS guards them
+                // with a media-library permission prompt, and they aren't DJ files anyway.
+                if Self.isProtectedMediaFolder(url) { walker.skipDescendants(); continue }
+                guard Self.audioExtensions.contains(url.pathExtension.lowercased()),
+                      let values = try? url.resourceValues(forKeys: Set(keys)), values.isRegularFile == true else { continue }
+                let modified = values.contentModificationDate ?? .distantPast
+                let size = values.fileSize
+                if isRemoved(url.path, size: size) { continue }
+                // A copied or hard-linked file (how Lidarr imports) gets a fresh "added to folder" date
+                // even when it keeps an old creation date.
+                var added = values.addedToDirectoryDate ?? values.creationDate ?? modified
+                let known = byPath[url.path]
+                // A file fetched again from the remote source gets its old date back, give or take the
+                // file system's rounding: the same file. Keep the date the library knows it by.
+                let same = known.map { abs($0.modified.timeIntervalSince(modified)) < 0.001 && ($0.size == nil || $0.size == size) } ?? false
+                // A fetched file's "added" date is the day it was fetched; the remote one is truer.
+                if same, known?.onRemote == true, let a = known?.added { added = a }
+                if var known, same, known.tagsVersion == Self.tagsVersion {
+                    known.added = added
+                    known.size = size
+                    found.append(known)
+                } else {
+                    var t = Self.readTags(url, modified: same ? known!.modified : modified)
+                    t.added = added
+                    t.size = size
+                    // The same file with only its tags read again: keep its analysis.
+                    if let known, same { t.bpm = known.bpm; t.bpmConfidence = known.bpmConfidence; t.key = known.key; t.onRemote = known.onRemote }
+                    found.append(t)
+                }
+                if found.count % 25 == 0 { progress?(found.count) }
             }
-            if found.count % 25 == 0 { progress?(found.count) }
         }
+        if let remote { found = merge(found, remote: remote, listing: listing) }
+        if removedChanged { saveRemoved() }
         found.sort { ($0.artist.lowercased(), $0.album.lowercased(), $0.path) < ($1.artist.lowercased(), $1.album.lowercased(), $1.path) }
         stored = found
         byPath = Dictionary(found.map { ($0.path, $0) }, uniquingKeysWith: { a, _ in a })
         save()
         return tracks
+    }
+
+    /// Adds the remote source's tracks to the ones found on this Mac, and marks which local files
+    /// are copies of remote ones.
+    private func merge(_ local: [LibraryTrack], remote: RemoteSource, listing: [RemoteSource.Entry]?) -> [LibraryTrack] {
+        var out = local
+        // By path relative to the mirror, in NFC: the remote listing's form.
+        var localIndex: [String: Int] = [:]
+        for (i, t) in out.enumerated() { if let rel = remote.relativePath(of: t.path) { localIndex[rel] = i } }
+        var knownRemote: [String: LibraryTrack] = [:]
+        for t in stored where t.onRemote == true { if let rel = remote.relativePath(of: t.path) { knownRemote[rel] = t } }
+
+        guard let listing else {
+            // Offline: what the last listing said still holds.
+            for (rel, t) in knownRemote where localIndex[rel] == nil { out.append(t) }
+            return out
+        }
+        // Deleted tracks by relative path: the mirror's path can be spelled two ways (/var, /private/var).
+        var removedRel: [String: String] = [:]
+        for key in removed.keys { if let rel = remote.relativePath(of: key) { removedRel[rel] = key } }
+        for e in listing {
+            if let key = removedRel[e.relativePath], isRemoved(key, size: e.size) { continue }
+            if let i = localIndex[e.relativePath] {
+                out[i].onRemote = out[i].size == e.size
+                continue
+            }
+            if var known = knownRemote[e.relativePath], known.size == e.size {
+                known.added = known.added ?? e.changed
+                out.append(known)
+                continue
+            }
+            let url = remote.localURL(for: e.relativePath)
+            let guess = Self.guessFromFileName(url)
+            out.append(LibraryTrack(path: url.path, title: guess.title, artist: guess.artist, album: guess.album,
+                                    duration: 0, bpm: nil, bpmConfidence: nil, key: nil, genre: nil,
+                                    modified: e.modified, added: e.changed, tagsVersion: nil, size: e.size, onRemote: true))
+        }
+        // Files in the mirror that the remote folder no longer has (or has changed): this Mac's own now.
+        let listed = Set(listing.map(\.relativePath))
+        for (rel, i) in localIndex where !listed.contains(rel) { out[i].onRemote = false }
+        return out
+    }
+
+    /// Reads the tags of a track whose audio has just arrived (a remote track known only by its
+    /// file name until now), keeping its dates and analysis. Returns the updated track.
+    @discardableResult
+    public func refreshTags(path: String) -> LibraryTrack? {
+        guard let known = byPath[path], known.tagsVersion != Self.tagsVersion,
+              FileManager.default.fileExists(atPath: path) else { return byPath[path].map(overridden) }
+        var t = Self.readTags(known.url, modified: known.modified)
+        t.added = known.added; t.size = known.size; t.onRemote = known.onRemote
+        t.bpm = known.bpm; t.bpmConfidence = known.bpmConfidence; t.key = known.key
+        byPath[path] = t
+        if let i = stored.firstIndex(where: { $0.path == path }) { stored[i] = t }
+        return overridden(t)
+    }
+
+    // MARK: Deleting
+
+    /// Whether the user deleted this track from the library. A file of another size at the same
+    /// path is a new one (downloaded again, say): it's forgotten from the list and shows again.
+    private func isRemoved(_ path: String, size: Int?) -> Bool {
+        let key = path.precomposedStringWithCanonicalMapping
+        guard let gone = removed[key] else { return false }
+        if size == nil || gone == size { return true }
+        removed[key] = nil
+        removedChanged = true
+        return false
+    }
+
+    private var removedChanged = false
+
+    private func saveRemoved() {
+        removedChanged = false
+        if let data = try? JSONEncoder().encode(removed) { try? data.write(to: removedURL, options: .atomic) }
+    }
+
+    /// Takes a track out of the library: its cache entry and its edited details and genre. With
+    /// `hide`, the file is still there (on the music server) and the scan must skip it from now on.
+    /// Doesn't touch the audio file, crates or the analysis cache: the caller does.
+    public func remove(path: String, hide: Bool) {
+        let known = byPath[path]
+        stored.removeAll { $0.path == path }
+        byPath[path] = nil
+        detailOverrides.set(nil, for: path)
+        detailOverrides.save(to: detailsURL)
+        genreOverrides.set(nil, for: path)
+        genreOverrides.save(to: overridesURL)
+        if hide, let size = known?.size { removed[path.precomposedStringWithCanonicalMapping] = size }
+        saveRemoved()
+        save()
     }
 
     /// Apple Music / iTunes library folders (and photo/music library packages) that the scan skips.
@@ -113,7 +263,17 @@ public final class LibraryStore {
         if let i = stored.firstIndex(where: { $0.path == path }) { stored[i] = t }
     }
 
-    public func track(at path: String) -> LibraryTrack? { byPath[path].map(genreOverrides.apply) }
+    public func track(at path: String) -> LibraryTrack? { byPath[path].map(overridden) }
+
+    /// The track as its file's tags have it, without the user's overrides.
+    public func fileTrack(at path: String) -> LibraryTrack? { byPath[path] }
+
+    /// Sets (or, with nil or blank fields, clears) the title, artist and album shown for a track,
+    /// and saves the overrides file.
+    public func setDetails(_ d: DetailOverrides.Details?, for path: String) {
+        detailOverrides.set(d, for: path)
+        detailOverrides.save(to: detailsURL)
+    }
 
     /// Sets (or, with nil or blank, clears) the genre shown for a track, and saves the overrides file.
     public func setGenre(_ genre: String?, for path: String) {
@@ -135,7 +295,12 @@ public final class LibraryStore {
         if parts.count >= 4, Int(parts[2]) != nil {
             return (parts[3...].joined(separator: " - "), parts[0], parts[1])
         }
-        if parts.count >= 2 { return (parts[1...].joined(separator: " - "), parts[0], folderAlbum) }
+        // "Artist - Title" names a single: the folder is its album only in an Artist/Album layout,
+        // not a flat folder of downloads.
+        if parts.count >= 2 {
+            let album = folderArtist.precomposedStringWithCanonicalMapping.lowercased() == parts[0].precomposedStringWithCanonicalMapping.lowercased() ? folderAlbum : ""
+            return (parts[1...].joined(separator: " - "), parts[0], album)
+        }
         return (name, folderArtist, folderAlbum)
     }
 
@@ -157,7 +322,10 @@ public final class LibraryStore {
             key: nil,
             genre: genre(asset),
             modified: modified,
-            tagsVersion: tagsVersion)
+            added: nil,
+            tagsVersion: tagsVersion,
+            size: nil,
+            onRemote: nil)
     }
 
     /// The genre tag, from ID3 (mp3), Vorbis comments (flac) or iTunes atoms (m4a). ID3v1-style

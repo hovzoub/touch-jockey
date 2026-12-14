@@ -33,8 +33,8 @@ Until **level 4**, the library does this for you: the **Fit** column and the **K
 
 DJs don't rely on genre to find what mixes. They sort their collection themselves:
 
-- **Crates** are your own lists of tracks: one for a set you're planning, one for a mood, one for favourites. Right-click a track and choose **Add to crate**. The **Crates** button shows one crate at a time.
-- **Tags** are short labels on a track. Start with where it fits in a night (**Warm-up**, **Build**, **Peak**, **Closing**) and whether it has a **Vocal**, then add your own. Right-click a track and choose **Tags**; the **Tags** button shows only the tracks with one tag. Search finds tags too.
+- **Crates** are your own lists of tracks: one for a set you're planning, one for a mood, one for favourites. Right-click a track to open its editor, and click the crates it belongs in. The **Crates** button shows one crate at a time.
+- **Tags** are short labels on a track. Start with where it fits in a night (**Warm-up**, **Build**, **Peak**, **Closing**) and whether it has a **Vocal**, then add your own. Right-click a track and click its tags in the editor; the **Tags** button shows only the tracks with one tag. Search finds tags too.
 
 Tag tracks as you listen, not all at once: after a few sessions, *Peak* plus a green key gives you a shortlist in seconds.
 

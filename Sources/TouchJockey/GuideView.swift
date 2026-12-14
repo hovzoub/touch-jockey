@@ -206,7 +206,7 @@ struct GuideMarkdown: View {
     let source: String
 
     private enum Block: Hashable {
-        case heading(String), paragraph(String), bullets([String]), steps([String]), tip(String)
+        case heading(String), paragraph(String), bullets([String]), steps([String]), tip(String), picture(String)
     }
 
     private var blocks: [Block] {
@@ -222,6 +222,7 @@ struct GuideMarkdown: View {
             let line = raw.trimmingCharacters(in: .whitespaces)
             if line.isEmpty { flush(); continue }
             if line.hasPrefix("## ") { flush(); out.append(.heading(String(line.dropFirst(3)))); continue }
+            if line.hasPrefix("![") && line.hasSuffix("]") { flush(); out.append(.picture(String(line.dropFirst(2).dropLast()))); continue }
             if line.hasPrefix("- ") {
                 if bullets.isEmpty { flush() }
                 bullets.append(String(line.dropFirst(2))); continue
@@ -282,8 +283,65 @@ struct GuideMarkdown: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(RoundedRectangle(cornerRadius: 10).fill(TJ.gold.opacity(0.08)))
                     .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(TJ.gold.opacity(0.7), lineWidth: 1.5))
+                case .picture(let name):
+                    GuidePicture(name: name)
                 }
             }
+        }
+    }
+}
+
+// MARK: - Pictures
+
+/// A picture of real controls in a chapter, from a line `![name]`: the app's own views,
+/// drawn with sample values and not clickable, each with a caption under it.
+struct GuidePicture: View {
+    let name: String
+
+    var body: some View {
+        Group {
+            switch name {
+            case "effects": effects
+            default: EmptyView()
+            }
+        }
+        .allowsHitTesting(false)
+        .padding(14)
+        .background(RoundedRectangle(cornerRadius: 10).fill(Color.white.opacity(0.04)))
+        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Color.white.opacity(0.12), lineWidth: 1))
+    }
+
+    /// A deck card's effects row: the filter turned to low-pass, Echo on at 1 beat.
+    private var effects: some View {
+        let c = TJ.a, filter = -0.45
+        return HStack(alignment: .top, spacing: 10) {
+            captioned("Filter") {
+                MixerSlider(value: (filter + 1) / 2, color: c, axis: .horizontal, fill: .fromCentre, detent: 0.5,
+                            resetTo: 0.5, readout: ContentView.filterText(filter)) { _ in }
+                    .frame(width: 200 * UIScale.current)
+            }
+            captioned("Echo") { Button("Echo") {}.tjButton(c, filled: true) }
+            captioned("Echo length") {
+                HStack(spacing: 2) {
+                    ForEach(["½", "1", "2"], id: \.self) { t in
+                        Text(t).font(.tj(10.5, weight: .heavy)).monospacedDigit()
+                            .foregroundColor(t == "1" ? .black : c)
+                            .frame(minWidth: 18).padding(.vertical, 3).padding(.horizontal, 4)
+                            .background(RoundedRectangle(cornerRadius: 5).fill(t == "1" ? c : Color.black.opacity(0.55)))
+                    }
+                }
+                .padding(3)
+                .background(RoundedRectangle(cornerRadius: 7).fill(Color.black.opacity(0.45)))
+            }
+            captioned("Echo out") { Button("Echo out") {}.tjButton(c) }
+            captioned("Brake") { Button("Brake") {}.tjButton(c) }
+        }
+    }
+
+    private func captioned<C: View>(_ caption: String, @ViewBuilder _ content: () -> C) -> some View {
+        VStack(spacing: 6) {
+            content().frame(height: 30)
+            Text(caption).font(.tj(11)).foregroundColor(TJ.mute)
         }
     }
 }

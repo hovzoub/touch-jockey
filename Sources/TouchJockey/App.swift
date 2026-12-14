@@ -19,6 +19,7 @@ struct TouchJockeyApp: App {
                 .id(uiScale)          // rebuild every view so all text picks up the new size
                 .environmentObject(model)
                 .environmentObject(model.library)
+                .environmentObject(model.getSongs)
                 .frame(minWidth: 1240, minHeight: 760)
                 .preferredColorScheme(.dark)
                 // Outside .id(uiScale), so changing the text size from Settings doesn't close and reopen it.
@@ -27,6 +28,7 @@ struct TouchJockeyApp: App {
                         .id(uiScale)
                         .environmentObject(model)
                         .environmentObject(model.library)
+                        .environmentObject(model.getSongs)
                         .preferredColorScheme(.dark)
                 }
                 .sheet(isPresented: $model.showGuide) {
@@ -196,10 +198,12 @@ struct Panel<Content: View>: View {
     var color: Color
     /// Stretch to the height the parent offers (used to match neighbouring panels).
     var fillHeight = false
+    /// Top and bottom padding: less for a panel that is a single row.
+    var vPad: CGFloat = 14
     @ViewBuilder var content: Content
     var body: some View {
         VStack(alignment: .leading, spacing: 10) { content }
-            .padding(14)
+            .padding(.horizontal, 14).padding(.vertical, vPad)
             .frame(maxWidth: .infinity, maxHeight: fillHeight ? .infinity : nil, alignment: .topLeading)
             .background(TJ.panel)
             .overlay(RoundedRectangle(cornerRadius: 10).stroke(color, lineWidth: 2))
@@ -214,30 +218,33 @@ struct Panel<Content: View>: View {
 struct TJButtonStyle: ButtonStyle {
     var color: Color
     var filled: Bool
+    /// Smaller text and padding, for buttons that sit beside other content (a deck card's Tag and Crate).
+    var compact = false
 
     func makeBody(configuration: Configuration) -> some View {
-        TJButtonBody(configuration: configuration, color: color, filled: filled)
+        TJButtonBody(configuration: configuration, color: color, filled: filled, compact: compact)
     }
 
     fileprivate struct TJButtonBody: View {
         let configuration: Configuration
         let color: Color
         let filled: Bool
+        let compact: Bool
         @Environment(\.isEnabled) private var enabled
         @State private var hover = false
 
         var body: some View {
             let pressed = configuration.isPressed
             configuration.label
-                .font(.tj(12, weight: .semibold))
+                .font(.tj(compact ? 10.5 : 12, weight: .semibold))
                 .foregroundColor(filled ? .black : color)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 5)
+                .padding(.horizontal, compact ? 6 : 12)
+                .padding(.vertical, compact ? 2.5 : 5)
                 .background(
                     RoundedRectangle(cornerRadius: 6).fill(
                         filled ? color.opacity(pressed ? 0.75 : hover ? 0.92 : 1)
                                : color.opacity(pressed ? 0.28 : hover ? 0.14 : 0.04)))
-                .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(color, lineWidth: 2))
+                .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(color, lineWidth: compact ? 1.5 : 2))
                 .opacity(enabled ? 1 : 0.35)
                 .contentShape(Rectangle())
                 .onHover { hover = $0 && enabled }
@@ -248,14 +255,78 @@ struct TJButtonStyle: ButtonStyle {
 }
 
 extension View {
-    func tjButton(_ color: Color = TJ.sky, filled: Bool = false) -> some View {
-        buttonStyle(TJButtonStyle(color: color, filled: filled))
+    func tjButton(_ color: Color = TJ.sky, filled: Bool = false, compact: Bool = false) -> some View {
+        buttonStyle(TJButtonStyle(color: color, filled: filled, compact: compact))
     }
 
     /// Pop-ups and sheets: dark background with a bright border so they stand out from the window behind.
     func modalStyle(_ color: Color) -> some View {
         background(TJ.bg)
             .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(color, lineWidth: 2.5))
+    }
+}
+
+/// The status line's **Auto** button: the left part turns Auto on and off, the arrow opens the
+/// vibe menu (the genres it keeps to). One outline round both, like a split button.
+struct AutoButton: View {
+    @EnvironmentObject var m: AppModel
+    let menu: () -> Void
+
+    var body: some View {
+        let on = m.autoOn, c = TJ.mint, vibe = !m.autoGenres.isEmpty
+        HStack(spacing: 0) {
+            Button { m.setAuto(!on) } label: { Label("Auto", systemImage: "wand.and.stars") }
+                .buttonStyle(Segment(color: c, filled: on))
+                .tip(on
+                     ? "**Auto is on**: Touch Jockey picks the next track and mixes it in by itself.\n\nClick to take over again. The music keeps playing."
+                     : "**Auto**: let Touch Jockey DJ by itself, for when you'd rather listen.\n\nIt picks tracks that blend (from the crate or tag you're showing, or your whole library), keeping to the genre of what's playing, and mixes each one in four phrases before the end. Its handoffs don't count towards levels.\n\nIt stays on until you click it again, even if you stop the music: press play and it takes over.")
+            Rectangle().fill(on ? Color.black.opacity(0.3) : c).frame(width: 2)
+            Button(action: menu) {
+                HStack(spacing: 3) {
+                    if vibe { Image(systemName: "circle.fill").font(.tj(5)) }
+                    Image(systemName: "chevron.down").font(.tj(8.5, weight: .bold))
+                }
+            }
+            .buttonStyle(Segment(color: c, filled: on, narrow: true))
+            .tip(vibe
+                 ? "**Vibe: \(m.autoGenres.sorted().joined(separator: ", "))**. Auto plays only these genres.\n\nClick to change them."
+                 : "**Vibe**: choose the genres Auto keeps to, to hold a mood all night.\n\nWith none chosen, Auto follows the genre of what's playing and drifts only to related ones.")
+        }
+        .fixedSize()
+        .background(RoundedRectangle(cornerRadius: 6).fill(on ? c : c.opacity(0.04)))
+        .clipShape(RoundedRectangle(cornerRadius: 6))
+        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(c, lineWidth: 2))
+    }
+
+    /// One half of the button: the outline and fill are the whole button's; each half only lights up.
+    private struct Segment: ButtonStyle {
+        var color: Color
+        var filled: Bool
+        var narrow = false
+        func makeBody(configuration: Configuration) -> some View {
+            SegmentBody(configuration: configuration, color: color, filled: filled, narrow: narrow)
+        }
+        struct SegmentBody: View {
+            let configuration: Configuration
+            let color: Color
+            let filled: Bool
+            let narrow: Bool
+            @State private var hover = false
+            var body: some View {
+                let pressed = configuration.isPressed
+                configuration.label
+                    .font(.tj(12, weight: .semibold))
+                    .foregroundColor(filled ? .black : color)
+                    .padding(.horizontal, narrow ? 8 : 12)
+                    .padding(.vertical, 5)
+                    .frame(maxHeight: .infinity)
+                    .background(filled ? Color.black.opacity(pressed ? 0.25 : hover ? 0.08 : 0)
+                                       : color.opacity(pressed ? 0.24 : hover ? 0.10 : 0))
+                    .contentShape(Rectangle())
+                    .onHover { hover = $0 }
+                    .cursor(.pointingHand, enabled: true)
+            }
+        }
     }
 }
 
@@ -270,6 +341,7 @@ struct Cap: View {
 
 struct ContentView: View {
     @EnvironmentObject var m: AppModel
+    @EnvironmentObject var getSongs: GetSongsModel
 
     /// Only on the first appearance; text-size changes rebuild this view without showing it again.
     private static var splashDone = false
@@ -282,7 +354,9 @@ struct ContentView: View {
             // The library, with the level's lesson or the last scorecard beside it.
             HStack(alignment: .top, spacing: 10) {
                 // The library gives up width (its text columns narrow) so the side column always fits.
-                LibraryView().frame(minWidth: 0, maxWidth: .infinity)
+                // Get songs takes the library's place while it's open: one at a time, each with room.
+                if getSongs.open { GetSongsView().frame(minWidth: 0, maxWidth: .infinity) }
+                else { LibraryView().frame(minWidth: 0, maxWidth: .infinity) }
                 sideColumn
             }
             .frame(minHeight: 170, maxHeight: .infinity)
@@ -396,14 +470,16 @@ struct ContentView: View {
 
     @AppStorage(SettingsKey.timelineBars) private var timelineBars = 12
     @AppStorage(SettingsKey.timelineLineUp) private var lineUp = false
+    /// How far the timeline is panned ahead of the playhead, in beats.
+    @State private var timelinePan: Double = 0
 
     /// A row of small segment buttons, as on the timeline's corner.
-    private func segment(_ title: String, on: Bool, minWidth: CGFloat = 26, _ action: @escaping () -> Void) -> some View {
+    private func segment(_ title: String, on: Bool, minWidth: CGFloat = 26, color: Color = TJ.sky, _ action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(title).font(.tj(10.5, weight: .heavy)).monospacedDigit()
-                .foregroundColor(on ? .black : TJ.sky)
+                .foregroundColor(on ? .black : color)
                 .frame(minWidth: minWidth).padding(.vertical, 3).padding(.horizontal, 4)
-                .background(RoundedRectangle(cornerRadius: 5).fill(on ? TJ.sky : Color.black.opacity(0.55)))
+                .background(RoundedRectangle(cornerRadius: 5).fill(on ? color : Color.black.opacity(0.55)))
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -445,7 +521,11 @@ struct ContentView: View {
 
                             **The gold line** marks where the incoming track starts. **Dashed** means it isn't cued yet: it shows where **Next phrase** would start it (on the next phrase line), or **Play all** with both decks stopped (at the white line). **Click the timeline** (or press **Next phrase**) to start it there.
 
-                            **A stopped track** is drawn as it will play, starting at the gold line; what comes before its start spot is **grey**, because it won't play. **Drag the waiting track** left or right to slide it against the playing one: dragged right, it comes in later and **starts there by itself**; dragged left of where it could start, it starts later in its own track instead.
+                            **A stopped track** is drawn as it will play, starting at the gold line; what comes before its start spot is **grey**, because it won't play. **Drag the waiting track** left or right to slide it against the playing one: dragged right, it comes in later and **starts there by itself**; dragged left of where it could start, it starts later in its own track instead. It snaps to the **beat** at 12 bars, the **bar** at 32, and the **phrase** at 64 or 128.
+
+                            **Look ahead**: scroll sideways (swipe on the trackpad, or turn the mouse wheel), or drag the playing track's lane, to move the view later or earlier. The white line can go off screen; an arrow at the edge points to it, and **NOW** brings it back. This way you can stay zoomed in to **12 bars** and still fine-tune where the waiting track starts far ahead.
+
+                            **Fine-tune**: hold **Option** (⌥) while you drag, and it moves slowly and snaps to the **beat** at any zoom. Zoom out to see far ahead, drag it roughly into place, then hold Option to line the beats up. Works for the jog below too.
 
                             **Colour**: bright for the **bass**, the lighter outline for everything else.
 
@@ -483,7 +563,7 @@ struct ContentView: View {
             Panel(color: TJ.sky) {
                 Group {
                     if lineUp { LineUpView(mix: m.mix, suggest: m.has(.startSuggestion)) }
-                    else { DeckTimeline(mix: m.mix, beatsVisible: Double(timelineBars * 4)) }
+                    else { DeckTimeline(mix: m.mix, beatsVisible: Double(timelineBars * 4), pan: $timelinePan) }
                 }
                 .frame(height: 116)   // two compact lanes; the rest of the window goes to the mixer and library
                 .overlay(alignment: .topTrailing) {
@@ -491,6 +571,10 @@ struct ContentView: View {
                         if lineUp, m.plannedEntry != nil {
                             segment("CLEAR", on: false) { m.mix.planIncoming(atBeat: nil) }
                                 .tip("**Clear**: drop the plan. The waiting track then waits for **Next phrase** or **Next bar** again.")
+                        }
+                        if !lineUp, timelinePan != 0 {
+                            segment("NOW", on: false, color: .white) { timelinePan = 0 }
+                                .tip("**Now**: scroll the timeline back to the white line, where the music is playing.")
                         }
                         timelineMode
                         if !lineUp { timelineZoom }
@@ -647,11 +731,7 @@ struct ContentView: View {
                 Text(m.status).font(.tj(11)).foregroundColor(TJ.mute).lineLimit(1)
                 Spacer()
                 connectedIndicator
-                Button { m.setAuto(!m.autoOn) } label: { Label("Auto", systemImage: "wand.and.stars") }
-                    .tjButton(TJ.mint, filled: m.autoOn)
-                    .tip(m.autoOn
-                         ? "**Auto is on**: Touch Jockey picks the next track and mixes it in by itself.\n\nClick to take over again. The music keeps playing."
-                         : "**Auto**: let Touch Jockey DJ by itself, for when you'd rather listen.\n\nIt picks tracks that blend (from the crate or tag you're showing, or your whole library) and mixes each one in four phrases before the end. Its handoffs don't count towards levels.\n\nIt stays on until you click it again, even if you stop the music: press play and it takes over.")
+                AutoButton(menu: vibeMenu)
                 levelBadge
                 Button { withAnimation(.easeOut(duration: 0.3)) { m.showStart = true } } label: { Image(systemName: "house") }
                     .tjButton(TJ.mute)
@@ -663,6 +743,21 @@ struct ContentView: View {
                     .tjButton(TJ.mute)
                     .tip("**Settings**: connect a phone, text size, library folder, playback options and more.\n\nShortcut: **⌘,**")
             }
+    }
+
+    /// The Auto button's arrow: the genres Auto keeps to (its vibe). Each click turns one on or off.
+    func vibeMenu() {
+        var counts: [String: Int] = [:]
+        for t in m.library.tracks { if let g = t.genre, !g.isEmpty { counts[g, default: 0] += 1 } }
+        var items = [PopMenu.Item(title: "Vibe: the genres Auto plays"), .separator,
+                     PopMenu.Item(title: "Any genre", checked: m.autoGenres.isEmpty) { m.autoGenres = [] }, .separator]
+        items += counts.sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }.map { g, n in
+            PopMenu.Item(title: "\(g) (\(n))", checked: m.autoGenres.contains(g)) {
+                if m.autoGenres.contains(g) { m.autoGenres.remove(g) } else { m.autoGenres.insert(g) }
+            }
+        }
+        items += [.separator, PopMenu.Item(title: "Right-click a track to change its genre")]
+        PopMenu.show(items, color: TJ.mint)
     }
 
     /// The level being played and its goal, or Free practice. Opens Settings → Levels.
@@ -707,11 +802,28 @@ struct ContentView: View {
     func deckCard(_ i: Int) -> some View {
         let d = m.decks[i]
         let isOut = m.outgoing == i
+        // The deck the crowd hears: lit up in its colour. The other deck waits, a little dimmer.
+        let onAir = isOut && d.playing
+        let otherOnAir = !isOut && m.decks[m.outgoing].playing
         return deckCardBody(i, d, isOut)
+            .overlay(RoundedRectangle(cornerRadius: 10).fill(TJ.deck(i).opacity(onAir ? 0.07 : 0)).allowsHitTesting(false))
+            .overlay(RoundedRectangle(cornerRadius: 10).stroke(TJ.deck(i), lineWidth: onAir ? 4 : 0).allowsHitTesting(false))
+            .shadow(color: TJ.deck(i).opacity(onAir ? 0.55 : 0), radius: 14)
+            .opacity(otherOnAir ? 0.82 : 1)
             // Role label tucked into the card's top-right corner.
             .overlay(alignment: .topTrailing) {
                 HStack(spacing: 6) {
-                    Cap(text: isOut ? "Outgoing · Master" : "Incoming")
+                    if onAir {
+                        HStack(spacing: 5) {
+                            Image(systemName: "speaker.wave.2.fill").font(.tj(10, weight: .heavy))
+                            Text("NOW PLAYING · MASTER").font(.tj(10.5, weight: .heavy)).tracking(1).lineLimit(1).fixedSize()
+                        }
+                        .foregroundColor(.black)
+                        .padding(.horizontal, 8).padding(.vertical, 3)
+                        .background(Capsule().fill(TJ.deck(i)))
+                    } else {
+                        Cap(text: isOut ? "Outgoing · Master" : "Incoming")
+                    }
                     InfoTip(isOut
                         ? "**Outgoing deck**: the track the crowd hears now.\n\nIt's the **master**: it sets the tempo, and the other deck syncs to it. You blend away from it with the **handoff lanes**.\n\nA deck playing on its own is always the outgoing deck: pause this one while the other plays and they swap."
                         : "**Incoming deck**: the next track.\n\n1. **Load** it from the library.\n2. **Start** it: it plays silently, synced to the master.\n3. **Move the lanes** to bring it in.\n\nWhen every lane reaches it, it becomes the outgoing deck.")
@@ -726,31 +838,54 @@ struct ContentView: View {
                 Text(d.name).font(.tj(15, weight: .heavy)).foregroundColor(.black)
                     .frame(width: 30, height: 30).background(TJ.deck(i)).clipShape(RoundedRectangle(cornerRadius: 6))
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(d.title.isEmpty ? "No track" : d.title).font(.tj(14, weight: .semibold)).lineLimit(1)
-                    Text((d.artist.isEmpty ? "" : d.artist + " · ") + meta(d)).font(.tj(12)).foregroundColor(TJ.mute).monospacedDigit()
+                    Text(d.title.isEmpty ? "No track" : d.title)
+                        .font(.tj(isOut && d.playing ? 16 : 14, weight: isOut && d.playing ? .bold : .semibold)).lineLimit(1)
+                    Text(([d.artist, d.genre ?? ""].filter { !$0.isEmpty } + [meta(d)]).joined(separator: " · "))
+                        .font(.tj(12)).foregroundColor(TJ.mute).monospacedDigit().lineLimit(1)
                 }
-                if let path = m.loadedPaths[i] { DeckTagButton(path: path, color: TJ.deck(i)) }
+                if let path = m.loadedPaths[i] {
+                    HStack(spacing: 4) {
+                        DeckTagButton(path: path, color: TJ.deck(i))
+                        DeckCrateButton(path: path, color: TJ.deck(i))
+                    }
+                }
                 Spacer(minLength: 150)   // room for the role label in the corner
             }
             DeckPosition(mix: m.mix, deck: i, color: TJ.deck(i))
+            // A connected phone or tablet showing this deck's effects takes them over, so the
+            // card keeps the room; the note in the row below says where they are.
+            let fxDevice = m.deviceShowingEffects(i)
+            if fxDevice == nil { effectsRow(i, d) }
             HStack {
-                if !isOut, m.has(.cueMatch) {
-                    Button { m.cueMatch() } label: { Label("Cue a match", systemImage: "wand.and.stars") }
+                if let fxDevice {
+                    HStack(spacing: 5) {
+                        Image(systemName: fxDevice.name.hasPrefix("iPad") ? "ipad" : "iphone").foregroundColor(TJ.mute)
+                        Text("\(fxDevice.show == .all ? "Controls" : "Effects") on \(fxDevice.name)").font(.tj(11, weight: .semibold)).foregroundColor(TJ.mute).lineLimit(1)
+                    }
+                    .tip("**Effects on your phone or tablet**: this deck's filter, echo, echo out and brake are there while it's connected, so this card keeps the room.\n\nThey come back here when it disconnects. Choose what each device shows in its **gear menu** or in **Settings → Connect a phone**.")
+                }
+                if !isOut, m.has(.cueMatch), m.transportDevice == nil {
+                    Button { m.previousMatch() } label: { Label("Previous match", systemImage: "chevron.left") }
+                        .disabled(!m.canPreviousMatch).tjButton(TJ.deck(i))
+                        .tip("**Previous match**: go back to the match **Cue a match** offered before this one, in case you pressed Next too quickly.\n\nPress again to keep going back; **Next match** then steps forward through them before finding new ones.")
+                    Button { m.cueMatch() } label: { Label("Next match", systemImage: "wand.and.stars") }
                         .disabled(!m.canCueMatch).tjButton(TJ.deck(i))
-                        .tip("**Cue a match**: load a track from your library that blends with the outgoing one: a tempo within 6%, and a key that sits next to it on the Camelot wheel when there is one.\n\nIt goes on this deck at bar 1, ready for **Next phrase**. Press again for a different one; each press replaces the track on this deck.")
+                        .tip("**Next match** (Cue a match): load a track from your library that blends with the outgoing one: a tempo within 6%, and a key that sits next to it on the Camelot wheel when there is one.\n\nIt goes on this deck at bar 1, ready for **Next phrase**. Press again for a different one; each press replaces the track on this deck. **Previous match** goes back.")
                 }
                 if d.loading {
-                    Text("Analysing…").font(.tj(12, weight: .semibold)).foregroundColor(TJ.gold)
+                    // Downloading from the music server first, or analysing.
+                    let fetched = m.loadingPaths[i].flatMap { m.library.fetching[$0] }
+                    Text(fetched == nil ? "Analysing…" : "Fetching…").font(.tj(12, weight: .semibold)).foregroundColor(TJ.gold)
                 }
                 Spacer()
-                if !isOut {
+                if !isOut, m.transportDevice == nil {
                     Button("Next bar") { m.cueIncoming(every: 4) }
                         .disabled(d.bpm == nil || !m.decks[m.outgoing].playing).tjButton(TJ.deck(i))
-                        .tip("**Next bar**: start this track on the master's next **bar**, at most 4 beats away.\n\nQuick, but it lands on a phrase line only if you press it in the last bar of a phrase. To start in phrase every time, use **Next phrase**.\n\nIt plays from where it's parked, synced and **silent** until you move the lanes.")
+                        .tip("**Next bar**: start this track on the master's next **bar**, at most 4 beats away.\n\nQuick, but it lands on a phrase line only if you press it in the last bar of a phrase. To start in phrase every time, use **Next phrase**.\n\nIt plays from where it's parked, \(m.syncOn ? "synced," : "at its own tempo (SYNC is off),") and **silent** until you move the lanes.")
                     Button("Next phrase") { m.cueIncoming(every: 32) }
                         .disabled(d.bpm == nil || !m.decks[m.outgoing].playing).tjButton(TJ.deck(i))
-                        .tip("**Next phrase**: start this track when the master reaches its next **phrase** line, up to 8 bars away.\n\nPhrases are where dance tracks change, so the track always comes in in phrase. To start sooner, use **Next bar**.\n\nIt plays from where it's parked, synced and **silent** until you move the lanes.")
-                    InfoTip("**Next bar** and **Next phrase** both start this track from where it's parked, synced to the master and **silent** until you move the lanes. They differ in **when** it starts:\n\n- **Next bar**: on the master's next bar, at most 4 beats away. Quick, but in phrase only if you press it in the last bar of a phrase.\n- **Next phrase**: on the master's next phrase line, up to 8 bars away. Always in phrase, which is what the scorecard checks.\n\nUse **Next phrase** for your handoffs.")
+                        .tip("**Next phrase**: start this track when the master reaches its next **phrase** line, up to 8 bars away.\n\nPhrases are where dance tracks change, so the track always comes in in phrase. To start sooner, use **Next bar**.\n\nIt plays from where it's parked, \(m.syncOn ? "synced," : "at its own tempo (SYNC is off),") and **silent** until you move the lanes.")
+                    InfoTip("**Next bar** and **Next phrase** both start this track from where it's parked, on the master's beat, synced to it when **SYNC** is on, and **silent** until you move the lanes. They differ in **when** it starts:\n\n- **Next bar**: on the master's next bar, at most 4 beats away. Quick, but in phrase only if you press it in the last bar of a phrase.\n- **Next phrase**: on the master's next phrase line, up to 8 bars away. Always in phrase, which is what the scorecard checks.\n\nUse **Next phrase** for your handoffs.")
                 }
                 if m.headphones != nil {
                     Button { m.toggleCue(i) } label: { Image(systemName: "headphones").frame(width: 18) }
@@ -767,6 +902,8 @@ struct ContentView: View {
                           : d.atCue ? "**CUE**: hold to **preview** from the cue point; let go to return.\n\nPress **PLAY** while holding to keep it playing."
                           : "**CUE**: set the **cue point** here, snapped to the nearest beat.\n\nCUE always comes back to this spot.")
                 }
+                // A device set to All has PLAY and SYNC (and Next bar / phrase and the match buttons).
+                if m.transportDevice == nil {
                 Button { m.togglePlay(i) } label: {
                     Image(systemName: d.playing ? "pause.fill" : "play.fill").frame(width: 16)
                 }
@@ -774,13 +911,57 @@ struct ContentView: View {
                 .tip(d.playing ? "**PAUSE**. Press again to carry on from here."
                       : isOut || !m.decks[m.outgoing].playing || !m.syncOn ? "**PLAY** from \(d.paused ? "where you paused" : "the cue point"), at the track's own tempo."
                       : "**PLAY**, synced to the master, starting on its next beat.\n\nIt's **silent** until you move the lanes.")
-                if !isOut {
+                }
+                if !isOut, m.transportDevice == nil {
                     Button("SYNC") { m.toggleSync() }.tjButton(TJ.deck(i), filled: m.syncOn)
                         .tip(m.syncOn ? "**SYNC on**: this deck follows the master's **tempo** and **beat**. A track loaded here takes the master's tempo straight away, so its BPM already shows the synced tempo; the library shows its own.\n\nClick to turn it off and play at its own tempo."
                               : "**SYNC off**: this deck plays at its own tempo.\n\nClick to lock it to the master's tempo and beat.")
                 }
             }
         }
+    }
+
+    /// The deck's effects: the filter, the echo (its repeat length, and echo out), and the brake.
+    private func effectsRow(_ i: Int, _ d: AppModel.DeckInfo) -> some View {
+        let c = TJ.deck(i)
+        return HStack(spacing: 8) {
+            MixerSlider(value: (d.filter + 1) / 2, color: c, axis: .horizontal, fill: .fromCentre, detent: 0.5, resetTo: 0.5,
+                        readout: Self.filterText(d.filter)) { m.setFilter(i, $0 * 2 - 1) }
+                .frame(width: 200 * UIScale.current)
+                .tip("**Filter**: drag left to muffle this track down to its bass (**low-pass**), right to thin it out to its hats (**high-pass**). The centre is off.\n\n**Double-click** to put it back in the centre.")
+            Button("Echo") { m.toggleEcho(i) }
+                .disabled(d.echoingOut).tjButton(c, filled: d.echoOn)
+                .tip(d.echoOn ? "**Echo on**: this track repeats in time with the beat. Click to turn it off; the repeats fade away by themselves."
+                              : "**Echo**: repeat this track in time with the beat, as far apart as the length beside it.")
+            segmentGroup {
+                ForEach([0.5, 1.0, 2.0], id: \.self) { b in
+                    segment(b == 0.5 ? "½" : "\(Int(b))", on: d.echoBeats == b, minWidth: 18, color: c) { m.setEchoBeats(i, b) }
+                }
+            }
+            .tip("**Echo length**: how far apart the repeats are, in **beats**. They follow the tempo.")
+            Button("Echo out") { m.echoOut(i) }
+                .disabled(!d.playing || d.echoingOut || d.braking).tjButton(c, filled: d.echoingOut)
+                .tip("**Echo out**: end this track now. The echo comes on, the track **stops** on its next beat, and the echoes ring out.\n\nIf the other deck is playing, it takes over.")
+            Button("Brake") { m.brake(i) }
+                .disabled(!d.playing || d.braking || d.echoingOut).tjButton(c, filled: d.braking)
+                .tip("**Brake**: the track slows to a **stop** over two beats, like a turntable switched off, and pauses there.\n\nIf the other deck is playing, it takes over.")
+            InfoTip("""
+                **Effects** change how this deck sounds. They come after its fader, so echoes keep going after the track stops.
+
+                - **Filter**: left muffles the track down to its bass, right thins it out to its hats. Sweep it slowly to build up to a drop, or to fade a track into the background.
+                - **Echo**: repeats in time with the beat, ½, 1 or 2 beats apart. Turn it off and the repeats fade away by themselves.
+                - **Echo out** and **Brake** end a track at once: when the next one isn't ready in time, or for a big finish. If the other deck is playing, it takes over, so start it first.
+                """)
+            Spacer(minLength: 0)
+        }
+    }
+
+    /// The filter's readout: off in the centre, else its type and cutoff.
+    static func filterText(_ v: Double) -> String {
+        guard abs(v) >= 0.02 else { return "FILTER" }
+        let (lowPass, hz) = Deck.filterCutoff(v)
+        let f = hz < 1000 ? "\(Int(hz.rounded())) Hz" : String(format: "%.1f kHz", hz / 1000)
+        return "\(lowPass ? "LOW-PASS" : "HIGH-PASS") \(f)"
     }
 
     func meta(_ d: AppModel.DeckInfo) -> String {
