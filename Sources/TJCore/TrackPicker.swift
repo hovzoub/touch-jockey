@@ -151,9 +151,18 @@ public enum TrackPicker {
         .downtempo: [.electronic],
     ]
 
-    /// 0…1: how well two genres follow each other. 1 for the same tag, 0.85 for the same family,
-    /// 0.4 for neighbouring families, 0 for unrelated ones, 0.4 when either is unknown.
+    /// 0…1: how well two tracks' genres follow each other: the best of any genre of one beside any of
+    /// the other (a track can have several, "Melodic House, Techno"). 1 for the same genre, 0.85 for
+    /// the same family, 0.4 for neighbouring families, 0 for unrelated ones, 0.4 when either is unknown.
     public static func genreAffinity(_ a: String?, _ b: String?) -> Double {
+        let la = GenreNames.split(a), lb = GenreNames.split(b)
+        guard la.count > 1 || lb.count > 1 else { return oneGenreAffinity(a, b) }
+        var best = 0.0
+        for x in la.isEmpty ? [""] : la { for y in lb.isEmpty ? [""] : lb { best = max(best, oneGenreAffinity(x, y)) } }
+        return best
+    }
+
+    static func oneGenreAffinity(_ a: String?, _ b: String?) -> Double {
         let na = a?.trimmingCharacters(in: .whitespaces).lowercased() ?? ""
         let nb = b?.trimmingCharacters(in: .whitespaces).lowercased() ?? ""
         if !na.isEmpty, na == nb { return 1 }

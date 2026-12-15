@@ -748,7 +748,7 @@ struct ContentView: View {
     /// The Auto button's arrow: the genres Auto keeps to (its vibe). Each click turns one on or off.
     func vibeMenu() {
         var counts: [String: Int] = [:]
-        for t in m.library.tracks { if let g = t.genre, !g.isEmpty { counts[g, default: 0] += 1 } }
+        for t in m.library.tracks { for g in GenreNames.split(t.genre) { counts[g, default: 0] += 1 } }
         var items = [PopMenu.Item(title: "Vibe: the genres Auto plays"), .separator,
                      PopMenu.Item(title: "Any genre", checked: m.autoGenres.isEmpty) { m.autoGenres = [] }, .separator]
         items += counts.sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }.map { g, n in

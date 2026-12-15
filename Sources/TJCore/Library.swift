@@ -16,7 +16,8 @@ public struct LibraryTrack: Codable, Identifiable, Hashable {
     /// Camelot key, for example "8A".
     public var key: String?
     /// From the file's genre tag ("House", "Techno"), if it has one, unless the user chose
-    /// another in `GenreOverrides`.
+    /// another in `GenreOverrides`. Spelled the standard way by `GenreNames`; several genres are
+    /// joined by ", " ("Melodic House, Techno").
     public var genre: String?
     public var modified: Date
     /// When the file arrived in the music folder (Finder's "Date Added"), for the library's
@@ -44,7 +45,7 @@ public struct LibraryTrack: Codable, Identifiable, Hashable {
 /// genres; `tracks`, `scan` and `track(at:)` hand out the user's `GenreOverrides` on top.
 public final class LibraryStore {
     /// Bump when `readTags` reads more fields, so cached tracks get them on the next scan.
-    public static let tagsVersion = 2
+    public static let tagsVersion = 3
     public static let audioExtensions: Set<String> = ["mp3", "m4a", "aac", "flac", "wav", "aif", "aiff", "caf", "alac"]
 
     /// The tracks as cached, with the files' own genres.
@@ -64,7 +65,14 @@ public final class LibraryStore {
     public var tracks: [LibraryTrack] { stored.map(overridden) }
 
     /// A track as the user sees it: their genre, title, artist and album over the file's.
-    private func overridden(_ t: LibraryTrack) -> LibraryTrack { detailOverrides.apply(genreOverrides.apply(t)) }
+    /// Cached genres read before `GenreNames` get its spelling here too.
+    private func overridden(_ t: LibraryTrack) -> LibraryTrack { detailOverrides.apply(genreOverrides.apply(normalized(t))) }
+
+    private func normalized(_ t: LibraryTrack) -> LibraryTrack {
+        var t = t
+        t.genre = GenreNames.normalize(t.genre)
+        return t
+    }
 
     /// `cacheURL`: where the track cache lives; tests pass a temporary file.
     public init(overridesURL: URL = GenreOverrides.defaultURL, detailsURL: URL = DetailOverrides.defaultURL, cacheURL: URL? = nil,
@@ -266,7 +274,7 @@ public final class LibraryStore {
     public func track(at path: String) -> LibraryTrack? { byPath[path].map(overridden) }
 
     /// The track as its file's tags have it, without the user's overrides.
-    public func fileTrack(at path: String) -> LibraryTrack? { byPath[path] }
+    public func fileTrack(at path: String) -> LibraryTrack? { byPath[path].map(normalized) }
 
     /// Sets (or, with nil or blank fields, clears) the title, artist and album shown for a track,
     /// and saves the overrides file.
@@ -276,8 +284,15 @@ public final class LibraryStore {
     }
 
     /// Sets (or, with nil or blank, clears) the genre shown for a track, and saves the overrides file.
-    public func setGenre(_ genre: String?, for path: String) {
-        genreOverrides.set(genre, for: path)
+    public func setGenre(_ genre: String?, for path: String) { setGenre(genre, for: [path]) }
+
+    /// The same genre for many tracks, saved once. A genre that is the file's own clears the override.
+    public func setGenre(_ genre: String?, for paths: [String]) {
+        let g = GenreNames.normalize(genre)
+        for path in paths {
+            let own = byPath[path].flatMap { GenreNames.normalize($0.genre) }
+            genreOverrides.set(g == own ? nil : g, for: path)
+        }
         genreOverrides.save(to: overridesURL)
     }
 
@@ -328,18 +343,16 @@ public final class LibraryStore {
             onRemote: nil)
     }
 
-    /// The genre tag, from ID3 (mp3), Vorbis comments (flac) or iTunes atoms (m4a). ID3v1-style
-    /// number codes such as "(13)" are dropped, and only the first of several genres is kept.
+    /// The genre tags, from ID3 (mp3), Vorbis comments (flac) or iTunes atoms (m4a), every one of
+    /// them (a file can have several), spelled the standard way by `GenreNames`.
     static func genre(_ asset: AVAsset) -> String? {
+        var raw: [String] = []
         for item in asset.metadata {
             let id = item.identifier?.rawValue.lowercased() ?? ""
             guard id.hasSuffix("/tcon") || id.hasSuffix("/genre") || id.hasSuffix("%a9gen"),
-                  var g = item.stringValue else { continue }
-            g = g.replacingOccurrences(of: #"^\(\d+\)"#, with: "", options: .regularExpression)
-            g = g.split(whereSeparator: { $0 == ";" || $0 == "\0" }).first.map(String.init) ?? ""
-            g = g.trimmingCharacters(in: .whitespaces)
-            if !g.isEmpty, Int(g) == nil { return g }
+                  let g = item.stringValue else { continue }
+            raw.append(g)
         }
-        return nil
+        return GenreNames.normalize(raw.joined(separator: ";"))
     }
 }
