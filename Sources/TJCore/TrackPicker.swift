@@ -13,6 +13,10 @@ import Foundation
 /// - **Tempo**: the closer, the less the track is stretched.
 /// - **Artist**: the same artist as the playing track, or one played in the last few, loses points.
 /// - **Liked**: a track tagged Like gets a little more.
+/// - **Energy** (Auto only, when it has a target): up to 3 points, the closer the track's energy
+///   (`TrackStructure.energy`) is to the target, the more points; a track whose energy isn't known
+///   yet gets the middle. While the energy is meant to rise, a key one step up the Camelot wheel
+///   (8A → 9A, the classic lift) gets a little more.
 /// - **Ready**: a track whose audio is on this Mac loads at once; one on the music server has to
 ///   download first. `readyWeight` says how much that matters: a lot when someone is waiting on
 ///   the button, little for Auto, which has the whole playing track to fetch it.
@@ -26,8 +30,10 @@ public enum TrackPicker {
         public var track: LibraryTrack
         public var readiness: Readiness
         public var liked: Bool
-        public init(_ track: LibraryTrack, readiness: Readiness = .analysed, liked: Bool = false) {
-            self.track = track; self.readiness = readiness; self.liked = liked
+        /// 0…1 (`TrackStructure.energy`), nil if not known yet.
+        public var energy: Double?
+        public init(_ track: LibraryTrack, readiness: Readiness = .analysed, liked: Bool = false, energy: Double? = nil) {
+            self.track = track; self.readiness = readiness; self.liked = liked; self.energy = energy
         }
     }
 
@@ -40,10 +46,14 @@ public enum TrackPicker {
         public var artist: String
         public var path: String?
         public var recentArtists: [String]
+        /// The energy wanted next, 0…1 (Auto's energy arc); nil leaves energy out of the score.
+        public var targetEnergy: Double?
+        /// The arc is rising: a Camelot step up gets a small bonus.
+        public var rising: Bool
         public init(bpm: Double, key: String?, genre: String?, title: String, artist: String, path: String?,
-                    recentArtists: [String] = []) {
+                    recentArtists: [String] = [], targetEnergy: Double? = nil, rising: Bool = false) {
             self.bpm = bpm; self.key = key; self.genre = genre; self.title = title; self.artist = artist
-            self.path = path; self.recentArtists = recentArtists
+            self.path = path; self.recentArtists = recentArtists; self.targetEnergy = targetEnergy; self.rising = rising
         }
     }
 
@@ -79,6 +89,8 @@ public enum TrackPicker {
             if !tArtists.isDisjoint(with: artists) { s -= 4 }
             else if recent.contains(where: { !$0.isDisjoint(with: tArtists) }) { s -= 2 }
             if c.liked { s += 0.75 }
+            if let target = ctx.targetEnergy { s += energyPoints(c.energy, target: target) }
+            if ctx.rising, let ka = ctx.key, let kb = t.key, MusicalKey.isStepUp(from: ka, to: kb) { s += 0.5 }
             s += readyWeight * [1.0, 0.6, 0][c.readiness.rawValue]
             return Scored(candidate: c, score: s)
         }
@@ -106,6 +118,14 @@ public enum TrackPicker {
     }
 
     // MARK: Pieces of the score
+
+    /// Up to 3 points for energy: 3 on the target, none a fifth of the scale or more away, 1.5 when
+    /// the track's energy isn't known. Less than a genre's 4, so the arc bends the set without
+    /// leaving its genre.
+    public static func energyPoints(_ energy: Double?, target: Double) -> Double {
+        guard let energy else { return 1.5 }
+        return 3 * (1 - min(1, abs(energy - target) / 0.2))
+    }
 
     /// A title without its version: "Titanium (Alesso remix)" → "titanium".
     public static func songName(_ title: String) -> String {

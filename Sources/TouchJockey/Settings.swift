@@ -10,6 +10,7 @@ import TJCore
 enum SettingsKey {
     /// The genres Auto keeps to (its vibe), empty for any.
     static let autoGenres = "autoGenres"
+    static let autoArc = "autoArc"
     /// Each phone's choices, by its device id, kept across launches: its deck (`DeckAssignment`),
     /// what it shows (`SurfaceShow`), and the device the user put the lanes and crossfader on.
     static let deviceDecks = "surfaceDeviceDecks"

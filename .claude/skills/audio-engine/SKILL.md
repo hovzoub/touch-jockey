@@ -95,11 +95,35 @@ deck volume =   1               fader gain × crossfader    (each deck's output 
   incoming deck plays (`checkMixerSwap`, also polled from `syncTick`), so SYNC follows
   the deck you hear.
 
+## Auto's engine hooks
+
+- **Level trim** (`setTrim(deck:dB:)`, `Deck.trim`): multiplies every band gain, so it holds at
+  both blend levels and in a snapped Flick (set on the timing thread through `Deck.setGain`).
+  A load puts it back to 0 dB. Auto uses it to match loudness; nothing else sets it.
+- **Tempo glide** (`glideTempo(deck:toRate:overBeats:)`): stepped from `syncTick`, linear in
+  beats; holds while the other deck plays (it would drag the synced one along), ends on a
+  brake, load or `stopAll`.
+- **After a handoff** (`settleRate`, from `checkFinish` and `checkSoloSwap`): the new outgoing
+  deck drops the phase lock's correction and plays at the clean synced ratio, but only if the
+  lock was holding it (`lockedDeck`), never a deck started unsynced.
+- `planIncoming(atBeat:notBefore:)` lets Auto plan on a track's own phrase lines (they needn't
+  be multiples of 32) or on a bar line; `echoOut(deck:every:)` stops on the next bar for an echo cut.
+- `TrackStructure`, `AutoTransition`, `Loudness`, `TrackProfiles` derive everything from the
+  cached waveform and grid: **don't bump `AnalysisCache.version` for them**. `scripts/structure_test.sh`
+  covers them; `scripts/auto_test.sh` covers the engine hooks.
+
 ## Timing and sync
 
 - Beat positions come from the player's sample time (`Deck.position()`), converted
-  with the track's `BeatGrid`. Scheduled starts use host time from the outgoing
-  deck's `lastRenderTime` (`hostTime(ofNextBoundary:)`).
+  with the track's `BeatGrid`. Scheduled starts (`hostTime(ofBeat:)`, `hostTime(ofNextBoundary:)`)
+  are on the **true** system clock: the outgoing player's `lastRenderTime` less its drift from the
+  output node's (`Deck.clockDrift()`). `Deck.play(fromBeat:atHostTime:)` turns that back into its
+  own player's clock: it adds that player's drift, and scales the lead by its stretch rate (the
+  player sits before the time-stretcher, so its clock runs at that rate). Each player's clock drifts
+  at its own pace, so planning on one deck's clock and starting on the other's came in up to a
+  quarter of a beat out after a few minutes; without the rate scaling, a start a phrase ahead came
+  in 0.25 beats early per 1% of tempo difference. The muted engine tests don't show the rate effect:
+  check starts in the app (the phase error just after the incoming deck starts).
 - **SYNC** sets the incoming deck's rate to the master's BPM ÷ its own. The time-stretcher
   runs about 0.1% off the rate it's given, so `syncTick` runs a PI phase lock at 30 Hz
   (gains 0.3 / 0.08, correction clamped to ±1%). It locks in about 3 s, to within
@@ -109,7 +133,7 @@ deck volume =   1               fader gain × crossfader    (each deck's output 
   timer by ~10% of its delay: 100+ ms on a bar). Three measured facts drive this:
   1. A 44.1 kHz player's `lastRenderTime.hostTime` drifts about 1.5 ms/s against the system
      clock when the output runs at 48 kHz; the **output node's** timestamps are true.
-     (`hostTime(ofNextBoundary:)` stays for `player.play(at:)`, which uses the same drifting clock.)
+     (Each player drifts at its own pace; see scheduled starts above.)
   2. The time-stretcher delays the sound by `timePitch.latency` (about 93 ms), so a bar is
      heard that much after the player renders it (`Deck.heardBeat()`).
   3. Audio is rendered ahead of being heard, so gain changes are made that much early.

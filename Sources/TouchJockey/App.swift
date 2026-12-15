@@ -279,7 +279,7 @@ struct AutoButton: View {
                 .buttonStyle(Segment(color: c, filled: on))
                 .tip(on
                      ? "**Auto is on**: Touch Jockey picks the next track and mixes it in by itself.\n\nClick to take over again. The music keeps playing."
-                     : "**Auto**: let Touch Jockey DJ by itself, for when you'd rather listen.\n\nIt picks tracks that blend (from the crate or tag you're showing, or your whole library), keeping to the genre of what's playing, and mixes each one in four phrases before the end. Its handoffs don't count towards levels.\n\nIt stays on until you click it again, even if you stop the music: press play and it takes over.")
+                     : "**Auto**: let Touch Jockey DJ by itself, for when you'd rather listen.\n\nIt picks tracks that blend (from the crate or tag you're showing, or your whole library), keeping to the genre of what's playing, and mixes each one in over the end of the last, fitting the blend to the two tracks' intros and outros. Its handoffs don't count towards levels.\n\nIt stays on until you click it again, even if you stop the music: press play and it takes over.")
             Rectangle().fill(on ? Color.black.opacity(0.3) : c).frame(width: 2)
             Button(action: menu) {
                 HStack(spacing: 3) {
@@ -289,8 +289,8 @@ struct AutoButton: View {
             }
             .buttonStyle(Segment(color: c, filled: on, narrow: true))
             .tip(vibe
-                 ? "**Vibe: \(m.autoGenres.sorted().joined(separator: ", "))**. Auto plays only these genres.\n\nClick to change them."
-                 : "**Vibe**: choose the genres Auto keeps to, to hold a mood all night.\n\nWith none chosen, Auto follows the genre of what's playing and drifts only to related ones.")
+                 ? "**Vibe: \(m.autoGenres.sorted().joined(separator: ", "))**. Auto plays only these genres.\n\nClick to change them, or the energy."
+                 : "**Vibe**: choose the genres Auto keeps to, and how the energy goes: steady, building, or up and down.\n\nWith no genre chosen, Auto follows the genre of what's playing and drifts only to related ones.")
         }
         .fixedSize()
         .background(RoundedRectangle(cornerRadius: 6).fill(on ? c : c.opacity(0.04)))
@@ -749,8 +749,13 @@ struct ContentView: View {
     func vibeMenu() {
         var counts: [String: Int] = [:]
         for t in m.library.tracks { for g in GenreNames.split(t.genre) { counts[g, default: 0] += 1 } }
-        var items = [PopMenu.Item(title: "Vibe: the genres Auto plays"), .separator,
-                     PopMenu.Item(title: "Any genre", checked: m.autoGenres.isEmpty) { m.autoGenres = [] }, .separator]
+        // The energy arc: one choice of three, at the top, then the genres.
+        var items = [PopMenu.Item(title: "Energy"), .separator]
+        items += AutoArc.allCases.map { arc in
+            PopMenu.Item(title: arc.menuTitle, checked: m.autoArc == arc) { m.autoArc = arc }
+        }
+        items += [.separator, PopMenu.Item(title: "Vibe: the genres Auto plays"), .separator,
+                  PopMenu.Item(title: "Any genre", checked: m.autoGenres.isEmpty) { m.autoGenres = [] }, .separator]
         items += counts.sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }.map { g, n in
             PopMenu.Item(title: "\(g) (\(n))", checked: m.autoGenres.contains(g)) {
                 if m.autoGenres.contains(g) { m.autoGenres.remove(g) } else { m.autoGenres.insert(g) }
@@ -1040,5 +1045,16 @@ struct CueButton: View {
                     held = false
                     onUp()
                 })
+    }
+}
+
+extension AutoArc {
+    /// The Vibe menu's wording: the name, and what it does in a few words (menu items have no tooltips).
+    var menuTitle: String {
+        switch self {
+        case .steady: return "Steady: keep the energy of what's playing"
+        case .build: return "Build: a little more with every track"
+        case .waves: return "Up and down: rise and fall in waves"
+        }
     }
 }
