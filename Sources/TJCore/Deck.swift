@@ -211,6 +211,7 @@ public final class Deck {
     /// Plays from a beat index (0 = first downbeat), starting at a host time (nil = now).
     func play(fromBeat beat: Double, atHostTime host: UInt64?) {
         guard let f = file, let g = grid else { return }
+        let drift = clockDrift()   // read while the player still has a render time
         player.stop()
         let sr = f.processingFormat.sampleRate
         let start = AVAudioFramePosition(max(0, g.seconds(atBeat: beat)) * sr)
@@ -222,8 +223,28 @@ public final class Deck {
             echoTailFromLastTrack = false
             if !echoOn { echo.reset() }   // the last track's echoes would sound like the echo is on
         }
-        if let host { player.play(at: AVAudioTime(hostTime: host)) } else { player.play() }
+        if let host {
+            // `host` is on the true system clock; the player counts time on its own, drifted
+            // clock (see `clockDrift`), and that clock runs at the stretch rate, since the player
+            // sits before the time-stretcher: a start `lead` seconds away comes `lead / rate`
+            // seconds later. Unscaled, a phrase ahead at a 1% tempo change started 0.3 beats early.
+            let now = Int64(bitPattern: mach_absolute_time())
+            let lead = max(0, Int64(bitPattern: host) - now)
+            let at = now + drift + Int64(Double(lead) * Double(timePitch.rate))
+            player.play(at: AVAudioTime(hostTime: UInt64(at)))
+        } else {
+            player.play()
+        }
         isPlaying = true
+    }
+
+    /// How far ahead of the true system clock (the output's) this deck's player stamps its renders,
+    /// in host ticks. A 44.1 kHz player's timestamps drift from it (with a 48 kHz output) at their
+    /// own pace, more when the deck runs fast; 0 when either time isn't known.
+    func clockDrift() -> Int64 {
+        guard let p = player.lastRenderTime, p.isHostTimeValid,
+              let o = player.engine?.outputNode.lastRenderTime, o.isHostTimeValid else { return 0 }
+        return Int64(bitPattern: p.hostTime) - Int64(bitPattern: o.hostTime)
     }
 
     func stop() {

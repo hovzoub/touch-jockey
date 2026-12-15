@@ -473,8 +473,8 @@ public final class MixEngine {
         guard !decks[incoming].isPlaying, decks[incoming].grid != nil else { plannedEntry = nil; onChange?(); return }
         guard out.isPlaying, let ob = out.currentBeat() else { return }
         if ob >= p { plannedEntry = nil; onChange?(); return }
-        // Schedule it two beats ahead. The start lands closest to the beat with a short lead
-        // (measured: about 0.03 beats late per beat of lead), and the phase lock does the rest.
+        // Schedule it two beats ahead (the start is scaled for the incoming deck's rate, see
+        // `Deck.play`), and the phase lock does the rest.
         if p - ob <= 2, let host = hostTime(ofBeat: p) { startIncoming(host: host, onBeat: p) }
     }
 
@@ -1118,23 +1118,35 @@ public final class MixEngine {
     // MARK: Timing
 
     /// Host time at which the outgoing deck reaches beat `target`, or nil if it's stopped or past it.
+    /// A true system-clock time (see `renderAnchor`), as `Deck.play(fromBeat:atHostTime:)` takes it.
     public func hostTime(ofBeat target: Double) -> UInt64? {
         let out = decks[outgoing]
-        guard let g = out.grid, let p = out.position(), p.renderTime.isHostTimeValid else { return nil }
-        let beat = g.beat(atSeconds: p.seconds)
+        guard let g = out.grid, let (beat, host) = renderAnchor(deck: outgoing) else { return nil }
         guard target > beat else { return nil }
         let wallSeconds = (target - beat) * g.secondsPerBeat / Double(out.timePitch.rate)
-        return p.renderTime.hostTime + AVAudioTime.hostTime(forSeconds: wallSeconds)
+        return host + AVAudioTime.hostTime(forSeconds: wallSeconds)
+    }
+
+    /// Deck `i`'s beat at its last render, and when that render is due on the true system clock:
+    /// the player's own timestamp, less how far its clock has drifted from the output's. Each
+    /// player's timestamps drift from the system clock, and at their own pace (about 1 ms for every
+    /// second played, measured, more for a deck running fast): a start planned on the outgoing
+    /// deck's clock and read on the incoming deck's came in a quarter of a beat out after a few
+    /// minutes. `Deck.play` turns the time back into its own player's clock.
+    private func renderAnchor(deck i: Int) -> (beat: Double, host: UInt64)? {
+        let d = decks[i]
+        guard let g = d.grid, let p = d.position(), p.renderTime.isHostTimeValid else { return nil }
+        let host = UInt64(Int64(bitPattern: p.renderTime.hostTime) - d.clockDrift())
+        return (g.beat(atSeconds: p.seconds), host)
     }
 
     /// Host time and beat index of the outgoing deck's next multiple of `every` beats.
     public func hostTime(ofNextBoundary every: Double) -> (UInt64, Double)? {
         let out = decks[outgoing]
-        guard let g = out.grid, let p = out.position(), p.renderTime.isHostTimeValid else { return nil }
-        let beat = g.beat(atSeconds: p.seconds)
+        guard let g = out.grid, let (beat, host) = renderAnchor(deck: outgoing) else { return nil }
         let target = (floor(beat / every) + 1) * every
         let wallSeconds = (target - beat) * g.secondsPerBeat / Double(out.timePitch.rate)
-        return (p.renderTime.hostTime + AVAudioTime.hostTime(forSeconds: wallSeconds), target)
+        return (host + AVAudioTime.hostTime(forSeconds: wallSeconds), target)
     }
 
     /// When the outgoing deck's next boundary is **heard**, as a true system-clock host time, and
