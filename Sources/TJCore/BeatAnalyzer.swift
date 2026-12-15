@@ -201,7 +201,7 @@ public struct Waveform {
     }
 
     /// Builds from levels that are already 0...1 (used by the analysis cache).
-    init(levelsFull: [Float], low: [Float], mid: [Float], high: [Float], rate: Double) {
+    public init(levelsFull: [Float], low: [Float], mid: [Float], high: [Float], rate: Double) {
         self.rate = rate
         full = levelsFull
         self.low = low

@@ -126,6 +126,13 @@ public enum MusicalKey {
         return d == 0 ? 0 : d == 1 ? 1 : 2
     }
 
+    /// True when `b` is one step clockwise from `a` on the Camelot wheel, same letter (8A → 9A,
+    /// 12B → 1B): the "energy boost" move, a fifth up.
+    public static func isStepUp(from a: String, to b: String) -> Bool {
+        guard let (na, la) = parse(a), let (nb, lb) = parse(b) else { return false }
+        return la == lb && nb == na % 12 + 1
+    }
+
     /// Sort order around the wheel: 1A, 1B, 2A, 2B … unknown keys last.
     public static func sortIndex(_ code: String?) -> Int {
         guard let code, let (n, l) = parse(code) else { return 1000 }
