@@ -424,7 +424,7 @@ final class LibraryModel: ObservableObject {
             let updated = paths.compactMap { self.store.track(at: $0) }
             DispatchQueue.main.async {
                 let index = Dictionary(self.tracks.enumerated().map { ($1.path, $0) }, uniquingKeysWith: { a, _ in a })
-                for u in updated { if let i = index[u.path] { self.tracks[i].genre = u.genre } }
+                for u in updated { if let i = index[u.path] { self.tracks[i].genre = u.genre; self.tracks[i].genreGuessed = u.genreGuessed } }
             }
         }
     }

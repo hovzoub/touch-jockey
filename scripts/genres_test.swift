@@ -80,5 +80,65 @@ if let first = store.tracks.first {
 }
 try? FileManager.default.removeItem(at: tmp)
 
+print("GenreSuggestions mapping")
+check("Electronic---Deep House is Deep House", GenreSuggestions.mapped("Electronic---Deep House") == "Deep House")
+check("Electronic---Psy-Trance is Psytrance", GenreSuggestions.mapped("Electronic---Psy-Trance") == "Psytrance")
+check("Pop---K-pop is Pop", GenreSuggestions.mapped("Pop---K-pop") == "Pop")
+check("Rock---Alternative Rock is Alternative Rock", GenreSuggestions.mapped("Rock---Alternative Rock") == "Alternative Rock")
+check("Electronic---Drum n Bass is Drum & Bass", GenreSuggestions.mapped("Electronic---Drum n Bass") == "Drum & Bass")
+check("Hip Hop---Boom Bap is Hip-Hop", GenreSuggestions.mapped("Hip Hop---Boom Bap") == "Hip-Hop")
+check("Funk / Soul---Disco is Soul", GenreSuggestions.mapped("Funk / Soul---Disco") == "Soul")
+check("Electronic---Tech Trance kept", GenreSuggestions.mapped("Electronic---Tech Trance") == "Tech Trance")
+
+print("LibraryStore with guessed genres")
+do {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("tj-guess-\(UUID().uuidString)", isDirectory: true)
+    try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let cacheURL = dir.appendingPathComponent("library.json"), suggestionsURL = dir.appendingPathComponent("suggestions.json")
+    let overridesURL = dir.appendingPathComponent("overrides.json")
+    // Tracks as the library cache stores them (dates in seconds since 2001).
+    func track(_ name: String, _ genre: String?) -> [String: Any] {
+        var t: [String: Any] = ["path": "/x/\(name).mp3", "title": name, "artist": "A", "album": "", "duration": 300,
+                                "modified": 1000, "size": 100, "tagsVersion": LibraryStore.tagsVersion]
+        if let genre { t["genre"] = genre }
+        return t
+    }
+    let cache = [track("vague", "Electronic"), track("specific", "Techno"), track("overridden", nil), track("low", nil),
+                 track("stale", nil), track("none", nil)]
+    try! JSONSerialization.data(withJSONObject: cache).write(to: cacheURL)
+    let when = Date(timeIntervalSinceReferenceDate: 1000)
+    func entry(_ styles: [(String, Double)], size: Int = 100) -> GenreSuggestions.Entry {
+        GenreSuggestions.Entry(size: size, modified: when, styles: styles.map { GenreSuggestions.Style($0.0, $0.1) })
+    }
+    let sure = entry([("Electronic---Psy-Trance", 0.6), ("Electronic---Progressive House", 0.4), ("Electronic---Trance", 0.35)])
+    GenreSuggestions([
+        "/x/vague.mp3": sure, "/x/specific.mp3": sure, "/x/overridden.mp3": sure,
+        "/x/low.mp3": entry([("Electronic---House", 0.29), ("Electronic---Techno", 0.2)]),
+        "/x/stale.mp3": entry([("Electronic---House", 0.8)], size: 999),
+    ]).save(to: suggestionsURL)
+    var o = GenreOverrides(); o.set("Deep House", for: "/x/overridden.mp3"); o.save(to: overridesURL)
+
+    let s = LibraryStore(overridesURL: overridesURL, detailsURL: dir.appendingPathComponent("details.json"), cacheURL: cacheURL,
+                         removedURL: dir.appendingPathComponent("removed.json"), suggestionsURL: suggestionsURL)
+    let vague = s.track(at: "/x/vague.mp3")
+    check("vague tag gets the guess (two sure styles)", vague?.genre == "Psytrance, Progressive House")
+    check("guess is marked", vague?.genreGuessed == true)
+    check("tracks shows the guess too", s.tracks.first { $0.path == "/x/vague.mp3" }?.genreGuessed == true)
+    check("fileTrack has no guess", s.fileTrack(at: "/x/vague.mp3")?.genre == "Electronic" && s.fileTrack(at: "/x/vague.mp3")?.genreGuessed == nil)
+    check("specific tag kept", s.track(at: "/x/specific.mp3")?.genre == "Techno" && s.track(at: "/x/specific.mp3")?.genreGuessed == nil)
+    check("override beats the guess", s.track(at: "/x/overridden.mp3")?.genre == "Deep House" && s.track(at: "/x/overridden.mp3")?.genreGuessed == nil)
+    check("score under 0.3 ignored", s.track(at: "/x/low.mp3")?.genre == nil)
+    check("stale stamp ignored", s.track(at: "/x/stale.mp3")?.genre == nil)
+    check("no suggestion, no genre", s.track(at: "/x/none.mp3")?.genre == nil && s.track(at: "/x/none.mp3")?.genreGuessed == nil)
+    s.setGenre("House", for: "/x/vague.mp3")
+    check("user's genre replaces the guess", s.track(at: "/x/vague.mp3")?.genre == "House" && s.track(at: "/x/vague.mp3")?.genreGuessed == nil)
+    s.setGenre(nil, for: "/x/vague.mp3")
+    check("clearing it brings the guess back", s.track(at: "/x/vague.mp3")?.genreGuessed == true)
+    s.save()
+    let saved = (try? String(contentsOf: cacheURL)) ?? ""
+    check("cache never stores a guess", !saved.contains("Psytrance") && !saved.contains("genreGuessed"))
+}
+
 print(failures == 0 ? "All passed" : "\(failures) failed")
 exit(failures == 0 ? 0 : 1)

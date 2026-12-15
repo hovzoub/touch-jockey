@@ -33,7 +33,7 @@ struct GenreBulkView: View {
                 InfoTip("""
                     **Genre** for every selected song at once. Type one, or click one your library already has. Separate several with commas: **Melodic House, Techno**.
 
-                    The audio files aren't changed. **Use the files' genres** puts back what each file's own tag says.
+                    The audio files aren't changed. **Use the files' genres** puts back what each file's own tag says, or Touch Jockey's guess from the audio where the tag is missing or vague.
                     """)
             }
             HStack(spacing: 10) {

@@ -145,7 +145,7 @@ struct LibraryView: View {
 
                 **Key** is shown in Camelot notation (for example **8A**). Keys that sit next to each other on the Camelot wheel blend smoothly: **green** means the same key or a neighbour of the playing track, **gold** two steps away, **red** a likely clash.
 
-                **Genre** comes from the file's own tag, so it's often broad: "House" covers everything from melodic techno to tech house. Spellings are tidied ("deep-house" shows as **Deep House**), and a track can have up to four genres. To give several tracks one genre, **⌘-click** or **⇧-click** to select them, then **right-click** one.
+                **Genre** comes from the file's own tag, so it's often broad: "House" covers everything from melodic techno to tech house. Spellings are tidied ("deep-house" shows as **Deep House**), and a track can have up to four genres. To give several tracks one genre, **⌘-click** or **⇧-click** to select them, then **right-click** one. Genres in *italics* are guessed by Touch Jockey from the audio, for tracks whose tag is missing or vague; **right-click** a track to set your own.
 
                 **Crates** are your own lists of tracks, for a set or a mood. **Tags** are short labels such as **Warm-up**, **Peak** or **Vocal**. **Right-click** a track to edit it: its title, artist, album, genre, crates and tags. The **Crates** and **Tags** buttons show one crate or one tag.
 
@@ -168,7 +168,7 @@ struct LibraryView: View {
 
                 **BPM?** A question mark means the beat was weak, so the tempo is a guess.
 
-                **Genre** comes from the file's own tag, so it's often broad. **⌘-click** or **⇧-click** several tracks, then **right-click**, to give them all one genre.
+                **Genre** comes from the file's own tag, so it's often broad. **⌘-click** or **⇧-click** several tracks, then **right-click**, to give them all one genre. Genres in *italics* are guessed by Touch Jockey from the audio, for tracks whose tag is missing or vague; **right-click** a track to set your own.
 
                 **Crates** and **Tags**: right-click a track to add it to a crate or tag it; the buttons show one crate or one tag.
 
@@ -320,7 +320,8 @@ struct LibraryView: View {
             .frame(width: w.artist, alignment: .leading)
         Text(t.album).font(.tj(12)).foregroundColor(TJ.mute).lineLimit(1)
             .frame(width: w.album, alignment: .leading)
-        Text(t.genre ?? "").font(.tj(12)).foregroundColor(TJ.mute).lineLimit(1)
+        // A genre guessed from the audio (`GenreSuggestions`) is in italics.
+        Text(t.genre ?? "").font(.tj(12)).italic(t.genreGuessed == true).foregroundColor(TJ.mute).lineLimit(1)
             .frame(width: w.genre, alignment: .leading)
         HStack(spacing: 4) {
             ForEach(lib.crates.tags(of: t.path), id: \.self) { tag in

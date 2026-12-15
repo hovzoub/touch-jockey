@@ -18,7 +18,7 @@ Working:
 - Two decks: sync with key lock, and a phase lock that keeps the beats aligned within a millisecond.
 - The incoming track starts on the outgoing track's next bar or phrase.
 - **Cue a match** on the incoming deck loads a library track that suits the outgoing one at bar 1: tempo within 6%, then scored by Camelot key, genre, how close the tempo is, a different artist, and the Like tag (`TrackPicker`), drawn at random from the best few, so each press offers a different one. No other version of the same song. A track already on this Mac counts for a lot here, since you're waiting.
-- Library: sortable columns including **Genre** (from the file's tag), tempo **Fit** and Camelot **Key** against the playing track, and **Tags**. **Crates** (your own track lists) and **tags** (labels such as Warm-up, Peak, Vocal) are set by right-clicking a track (tags also from the **Tag** button on each deck card) and shown with the Crates and Tags buttons; they're saved in `~/Library/Application Support/TouchJockey/crates.json`.
+- Library: sortable columns including **Genre** (from the file's tag, or guessed from the audio, in italics, where the tag is missing or vague: see [Genres guessed from the audio](#genres-guessed-from-the-audio)), tempo **Fit** and Camelot **Key** against the playing track, and **Tags**. **Crates** (your own track lists) and **tags** (labels such as Warm-up, Peak, Vocal) are set by right-clicking a track (tags also from the **Tag** button on each deck card) and shown with the Crates and Tags buttons; they're saved in `~/Library/Application Support/TouchJockey/crates.json`.
 - **Music server** (Settings → Library): the library can come from a folder on another computer, reached over SSH (keys or ssh-agent, never a password). Every track there is listed; its audio is downloaded into a mirror folder on this Mac when it's loaded, and a few tracks that blend with the playing one are fetched ahead, so Cue a match and Auto rarely wait. **Space on this Mac** caps the mirror: past it, the copies played longest ago are deleted (never a file the server lacks, nor one on a deck). Tracks are analysed once (the audio is downloaded, analysed, and deleted again), so BPM and key show for everything. When the server can't be reached, only tracks on this Mac play and the rest are greyed out; it's tried again every minute. Settings live in UserDefaults (`remoteSourceOn`, `remoteSourceHost`, `remoteSourceRoot`, `remoteSourceMirror`, `audioCacheCapGB`).
 - **Get songs** (Library header): a panel that takes the library's place (**Back to library** returns) and downloads songs you don't have through **HotRip**, a downloader that runs in Docker (`~/code/hotrip`, engine on `127.0.0.1:4820`; the drawer can start it). **Search** YouTube Music and SoundCloud (results already in the library say so), **From Shazam** (the Spotify playlist Shazam syncs to, the missing songs only, each matched with a score; 70% and up are checked), or **Paste a link**; FLAC or MP3 320k. Clicking **Get** first shows **Save as** with the cleaned-up artist and title (uploader names and genre-word tails removed, shouting capitals put in title case by `NameCase`, which keeps DJ, VIP, ACDC and the like), to fix before it downloads; HotRip names and tags the file with them. A finished file is moved from HotRip's `data/library` into the mirror folder's `HotRip/` (or the music folder's, without a server), so it plays at once, then uploaded to the server at the same path (`RemoteSource.upload`); a failed upload is retried every minute and at the next launch. A DRM-protected SoundCloud song can't be downloaded, so it is looked up on SoundCloud's search — which names the track the link points at — and fetched from YouTube Music when a close match is there. Settings → Library has the HotRip folder and the folder new songs go in (`hotripFolder`, `getSongsServerFolder`). Clicking a search result opens it bigger: **Preview** streams it (HotRip `POST /preview` gives a stream URL; it plays on the headphones when set) and **Save to library** downloads it under the artist and title shown.
 - **Song editor** (right-click a track): the title, artist, album and genre the library shows, and the track's crates and tags (nothing saved until Save). Details are saved as overrides in `~/Library/Application Support/TouchJockey/detail-overrides.json` (`DetailOverrides`) and `genre-overrides.json`. Files aren't changed, so it works for tracks only on the music server; other apps still see the file's tags.
@@ -112,6 +112,43 @@ official icon from `../branding`. There are no third-party dependencies.
 `swift build` needs a full Xcode install. On this Mac there are only the Command
 Line Tools (Swift 5.8, macOS 13.3 SDK), and SwiftPM fails there looking up the
 platform path. Once Xcode is installed, pin its version in `.xcode-version`.
+
+## Genres guessed from the audio
+
+Many files' genre tags are missing or vague ("Electronic", "Dance"). `scripts/genres/tj-genres.sh`
+guesses better ones from the audio with a music style model, Essentia's Discogs-EffNet (400
+Discogs styles), and Touch Jockey shows them, in italics, where a track's tag is missing or vague
+and you haven't set a genre yourself. Auto and Cue a match use them too.
+
+```sh
+scripts/genres/tj-genres.sh             # every track on this Mac not done yet
+scripts/genres/tj-genres.sh --limit 20  # at most 20
+scripts/genres/tj-genres.sh --force     # do them all again
+scripts/genres/tj-genres.sh --remote    # also the tracks only on the music server
+scripts/genres/apply-genres.sh          # dry run: which genres the guesses would replace
+scripts/genres/apply-genres.sh --apply  # write them (quit Touch Jockey first)
+```
+
+- Needs **Docker**. The first run builds the `tj-essentia` image (Essentia with TensorFlow; x86-64
+  Linux only, so it runs under emulation on Apple silicon) and downloads the model, about 20 MB,
+  into `~/Library/Caches/TouchJockey/essentia-models`.
+- About 2–8 s a track. The music folders are mounted read-only. With `--remote`, tracks only on
+  the music server are copied over SSH, three at a time, into `~/Library/Caches/TouchJockey/genre-fetch`
+  and deleted once classified; nothing on the server changes, and the app's mirror folder isn't used.
+- Results go to `~/Library/Application Support/TouchJockey/genre-suggestions.json` (the top five
+  raw Discogs labels with scores, and each file's size and date), saved every 10 tracks, so Ctrl-C
+  is safe and a rerun skips tracks already done. A changed file is done again.
+- `GenreSuggestions` maps the labels to the app's genre names ("Electronic---Psy-Trance" is
+  Psytrance, "Pop---K-pop" is Pop) and keeps up to two styles scored 0.30 or more. It's read at
+  launch and at each Rescan.
+- `apply-genres.sh` goes further: it writes the guess as the track's genre (a genre override, so
+  files aren't changed) where the model scores 0.45 or more and the current genre is missing,
+  vague, or far off (not in the model's top three, and not a close genre by `TrackPicker`). Close
+  genres stay, since Discogs has no Melodic Techno, Melodic House or Indie Dance. `--csv` lists
+  every change. Back up `genre-overrides.json` first; restoring it undoes the change.
+- The model is by the Music Technology Group (UPF) and licensed **CC BY-NC-SA 4.0**: fine for
+  personal use, not for selling.
+- To remove it: `docker rmi tj-essentia`, and delete the models folder above.
 
 ## Architecture
 

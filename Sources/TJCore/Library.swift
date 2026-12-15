@@ -31,6 +31,9 @@ public struct LibraryTrack: Codable, Identifiable, Hashable {
     /// The `RemoteSource` has this file (same size), so its audio can be fetched when it isn't on
     /// this Mac, and the copy here may be deleted to save space. Nil or false: only on this Mac.
     public var onRemote: Bool?
+    /// True when `genre` was guessed from the audio (`GenreSuggestions`) because the file's tag is
+    /// missing or vague and the user chose none. Never stored in the library cache.
+    public var genreGuessed: Bool? = nil
 
     public var url: URL { URL(fileURLWithPath: path) }
 
@@ -54,6 +57,9 @@ public final class LibraryStore {
     private let cacheURL: URL
     private let overridesURL: URL
     public private(set) var genreOverrides: GenreOverrides
+    /// Genres guessed from the audio, for tracks whose tag is missing or vague.
+    public private(set) var genreSuggestions: GenreSuggestions
+    private let suggestionsURL: URL
     public private(set) var detailOverrides: DetailOverrides
     private let detailsURL: URL
     /// Tracks the user deleted from the library whose file is still around (on the music server):
@@ -65,8 +71,17 @@ public final class LibraryStore {
     public var tracks: [LibraryTrack] { stored.map(overridden) }
 
     /// A track as the user sees it: their genre, title, artist and album over the file's.
-    /// Cached genres read before `GenreNames` get its spelling here too.
-    private func overridden(_ t: LibraryTrack) -> LibraryTrack { detailOverrides.apply(genreOverrides.apply(normalized(t))) }
+    /// Cached genres read before `GenreNames` get its spelling here too. Without a genre of the
+    /// user's, a missing or vague one ("Electronic") gives way to the one guessed from the audio.
+    private func overridden(_ t: LibraryTrack) -> LibraryTrack {
+        var t = normalized(t)
+        if genreOverrides.genre(for: t.path) == nil, GenreNames.isVague(t.genre),
+           let guess = genreSuggestions.suggestion(for: t.path, stamp: t.stamp) {
+            t.genre = guess
+            t.genreGuessed = true
+        }
+        return detailOverrides.apply(genreOverrides.apply(t))
+    }
 
     private func normalized(_ t: LibraryTrack) -> LibraryTrack {
         var t = t
@@ -76,8 +91,10 @@ public final class LibraryStore {
 
     /// `cacheURL`: where the track cache lives; tests pass a temporary file.
     public init(overridesURL: URL = GenreOverrides.defaultURL, detailsURL: URL = DetailOverrides.defaultURL, cacheURL: URL? = nil,
-                removedURL: URL? = nil) {
+                removedURL: URL? = nil, suggestionsURL: URL = GenreSuggestions.defaultURL) {
         self.overridesURL = overridesURL
+        self.suggestionsURL = suggestionsURL
+        genreSuggestions = GenreSuggestions.load(from: suggestionsURL)
         self.detailsURL = detailsURL
         genreOverrides = GenreOverrides.load(from: overridesURL)
         detailOverrides = DetailOverrides.load(from: detailsURL)
@@ -98,8 +115,8 @@ public final class LibraryStore {
     }
 
     /// Walks `root` and returns the up-to-date track list. Tags are read only for new or changed files.
-    /// Runs synchronously; call it off the main thread. Reads the genre overrides file again,
-    /// so a rescan picks up edits to it.
+    /// Runs synchronously; call it off the main thread. Reads the genre overrides and genre
+    /// suggestions files again, so a rescan picks up changes to them.
     ///
     /// With a `remote` source, the remote files join the list too, at their paths in its mirror
     /// folder, whether or not their audio is on this Mac. `listing` is the remote folder as just
@@ -108,6 +125,7 @@ public final class LibraryStore {
                      progress: ((Int) -> Void)? = nil) -> [LibraryTrack] {
         genreOverrides = GenreOverrides.load(from: overridesURL)
         detailOverrides = DetailOverrides.load(from: detailsURL)
+        genreSuggestions = GenreSuggestions.load(from: suggestionsURL)
         var found: [LibraryTrack] = []
         let keys: [URLResourceKey] = [.contentModificationDateKey, .addedToDirectoryDateKey, .creationDateKey,
                                       .isRegularFileKey, .isDirectoryKey, .fileSizeKey]
