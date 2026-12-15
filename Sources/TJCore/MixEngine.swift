@@ -324,6 +324,8 @@ public final class MixEngine {
                         self.cancelBrake(deck: deckIndex)
                         self.cancelEchoOut(deck: deckIndex)
                         try self.decks[deckIndex].load(url: url, analysis: analysis, in: self.engine)
+                        self.decks[deckIndex].trim = 1
+                        if self.tempoGlide?.deck == deckIndex { self.tempoGlide = nil }
                         if interrupts { self.incomingStopped() } else { self.cancelFinish() }
                         if deckIndex == self.incoming { self.incomingStartBeat = nil }
                         self.plannedEntry = nil
@@ -376,8 +378,10 @@ public final class MixEngine {
             baseRatio = outBPM / inGrid.bpm
             phaseIntegral = 0
             inc.timePitch.rate = Float(baseRatio)
+            lockedDeck = incoming
         } else {
             inc.timePitch.rate = 1
+            lockedDeck = nil
         }
         inc.play(fromBeat: max(0, inc.parkedBeat.rounded()), atHostTime: host)
         inc.pausedBeat = nil
@@ -456,12 +460,16 @@ public final class MixEngine {
         slideCut = from > wanted + 0.01 ? (wanted, from) : nil
     }
 
-    public func planIncoming(atBeat beat: Double?) {
+    ///
+    /// `notBefore` replaces `earliestEntry` as the limit (Auto plans on the track's own phrase
+    /// lines, which needn't be multiples of 32, and late exits on a bar line): it must still leave
+    /// a beat or two to schedule the start.
+    public func planIncoming(atBeat beat: Double?, notBefore: Double? = nil) {
         guard let beat else {
             if plannedEntry != nil { plannedEntry = nil; onChange?() }
             return
         }
-        guard let earliest = earliestEntry, decks[incoming].grid != nil, !decks[incoming].isPlaying else { return }
+        guard let earliest = notBefore ?? earliestEntry, decks[incoming].grid != nil, !decks[incoming].isPlaying else { return }
         let b = max(beat, earliest)
         if plannedEntry != b { plannedEntry = b; onChange?() }
     }
@@ -494,11 +502,13 @@ public final class MixEngine {
             baseRatio = outBPM / g.bpm
             phaseIntegral = 0
             d.timePitch.rate = Float(baseRatio)
+            lockedDeck = i
             d.play(fromBeat: from.rounded(), atHostTime: host)   // whole beat, so it lands on the beat
             incomingStartBeat = beat
         } else {
             // Its own tempo, unless it's the outgoing deck with the incoming one synced to it.
             if i == incoming || !decks[incoming].isPlaying { d.timePitch.rate = 1 }
+            if lockedDeck == i { lockedDeck = nil }
             d.play(fromBeat: from, atHostTime: nil)
         }
         d.pausedBeat = nil
@@ -533,8 +543,10 @@ public final class MixEngine {
             baseRatio = og.bpm / ig.bpm
             phaseIntegral = 0
             inc.timePitch.rate = Float(baseRatio)
+            lockedDeck = incoming
         } else {
             inc.timePitch.rate = 1
+            lockedDeck = nil
         }
         // Far enough ahead that both players are scheduled before the first one sounds.
         let host = mach_absolute_time() + AVAudioTime.hostTime(forSeconds: 0.08)
@@ -592,7 +604,7 @@ public final class MixEngine {
 
     public func setSync(_ on: Bool) {
         syncOn = on
-        if on { matchIncomingTempo() } else { decks[incoming].timePitch.rate = 1 }
+        if on { matchIncomingTempo() } else { decks[incoming].timePitch.rate = 1; lockedDeck = nil }
         onChange?()
     }
 
@@ -662,6 +674,7 @@ public final class MixEngine {
         previewing.removeAll()
         for i in decks.indices { cancelBrake(deck: i) }
         for d in decks { d.stop(); d.pausedBeat = nil }
+        tempoGlide = nil
         incomingStartBeat = nil
         cancelFinish()
         coach.cancel()
@@ -923,7 +936,7 @@ public final class MixEngine {
         outgoing = incoming
         incomingStartBeat = nil
         plannedEntry = nil
-        phaseIntegral = 0
+        settleRate()
         cancelFinish()
         if !mixerMode {
             coach.cancel()
@@ -1036,6 +1049,7 @@ public final class MixEngine {
             self.outgoing = self.incoming
             self.incomingStartBeat = nil
             self.plannedEntry = nil
+            self.settleRate()
             // Lanes stay where they are: the new outgoing deck is now fully up.
             self.onChange?()
             if let report { self.onHandoffReport?(report) }
@@ -1100,6 +1114,7 @@ public final class MixEngine {
     public func syncTick(interval dt: Double) {
         if checkSoloSwap() { onChange?() }
         checkPlan()
+        stepTempoGlide(interval: dt)
         coachTick()
         for d in decks where d.echoOn && !d.braking { d.applyEchoTime() }
         let inc = decks[incoming], out = decks[outgoing]
@@ -1114,6 +1129,76 @@ public final class MixEngine {
         let correction = max(-0.01, min(0.01, 0.3 * e + 0.08 * phaseIntegral))
         inc.timePitch.rate = Float(baseRatio * (1 + correction))
     }
+
+    /// The new outgoing deck (it was the incoming one, synced) has nobody to follow now: it plays
+    /// on at its synced tempo without the phase lock's correction (up to ±1%, frozen wherever the
+    /// lock last left it), so its tempo is exactly the one the set was at. With key lock the step
+    /// is inaudible. A deck that started unsynced (SYNC off) keeps its own rate.
+    private func settleRate() {
+        let d = decks[outgoing]
+        if lockedDeck == outgoing, !d.braking, d.isPlaying, abs(Double(d.timePitch.rate) / baseRatio - 1) <= 0.0101 {
+            d.timePitch.rate = Float(baseRatio)
+        }
+        lockedDeck = nil
+        phaseIntegral = 0
+    }
+
+    /// The deck the phase lock is holding to `baseRatio` (the incoming one, started synced).
+    private var lockedDeck: Int?
+
+    // MARK: Tempo glide
+
+    /// A glide of the outgoing deck's tempo (see `glideTempo`).
+    private var tempoGlide: (deck: Int, from: Double, to: Double, beats: Double, done: Double)?
+
+    /// Glides deck `i`'s playing rate to `rate` (1 = its own tempo) over `beats` of its beats, in
+    /// steps too small to hear (key lock keeps the pitch). For **Auto**: after each handoff it takes
+    /// the playing track back towards its own tempo, so tempo changes don't stack up track after
+    /// track. Moves only while the deck plays on its own: with the other deck playing (a blend, which
+    /// syncs to this one) it holds, and carries on afterwards. A brake, a load, `stopAll` or another
+    /// glide ends it.
+    public func glideTempo(deck i: Int, toRate rate: Double, overBeats beats: Double) {
+        let d = decks[i]
+        guard decks.indices.contains(i), beats > 0, d.grid != nil else { return }
+        tempoGlide = (i, Double(d.timePitch.rate), rate, beats, 0)
+    }
+
+    /// The rate deck `i` is gliding to, if a glide is under way.
+    public func glideTarget(deck i: Int) -> Double? { tempoGlide.flatMap { $0.deck == i ? $0.to : nil } }
+
+    public func cancelTempoGlide() { tempoGlide = nil }
+
+    /// One step of the glide, from `syncTick`.
+    private func stepTempoGlide(interval dt: Double) {
+        guard var g = tempoGlide else { return }
+        let d = decks[g.deck]
+        guard d.grid != nil, d.isPlaying, !d.braking, g.deck == outgoing else { tempoGlide = nil; return }
+        guard !decks[1 - g.deck].isPlaying, let grid = d.grid else { return }   // a blend: hold
+        // Beats go by at the playing rate; the glide is linear in beats.
+        g.done += dt * Double(d.timePitch.rate) / grid.secondsPerBeat
+        let f = min(1, g.done / g.beats)
+        d.timePitch.rate = Float(g.from + (g.to - g.from) * f)
+        tempoGlide = f >= 1 ? nil : g
+        // The waiting deck follows, so its tempo shows (and starts) synced to the new one.
+        if !decks[incoming].isPlaying { matchIncomingTempo() }
+    }
+
+    // MARK: Level trim
+
+    /// Sets a deck's level trim in dB (clamped to ±12): a gain on its bands, on top of the lanes or
+    /// the EQ, so it holds at every blend level. **Auto** uses it to match an incoming track's
+    /// loudness to the playing one. It stays with the deck (the track keeps its level when it
+    /// becomes the outgoing one, and when Auto stops) until another track is loaded there, which
+    /// puts it back to 0 dB.
+    public func setTrim(deck i: Int, dB: Double) {
+        guard decks.indices.contains(i) else { return }
+        decks[i].trim = Float(pow(10, min(12, max(-12, dB)) / 20))
+        applyGains()
+        onChange?()
+    }
+
+    /// A deck's level trim in dB.
+    public func trimDB(deck i: Int) -> Double { 20 * log10(Double(decks[i].trim)) }
 
     // MARK: Timing
 
@@ -1215,3 +1300,4 @@ final class Locked<T> {
     init(_ value: T) { self.value = value }
     func withLock<R>(_ body: (inout T) -> R) -> R { lock.lock(); defer { lock.unlock() }; return body(&value) }
 }
+

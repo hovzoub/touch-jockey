@@ -193,8 +193,11 @@ public final class Deck {
         return (value(.commonKeyTitle) ?? guess.title, value(.commonKeyArtist) ?? guess.artist)
     }
 
+    /// Level trim (linear), applied with every band gain (see `MixEngine.setTrim`). 1 = none.
+    var trim: Float = 1
+
     func setGain(_ gain: Float, band: Band) {
-        bandGains[band]!.outputVolume = gain
+        bandGains[band]!.outputVolume = gain * trim
     }
 
     /// The deck's overall volume (channel fader × crossfader), applied after the bands are summed.

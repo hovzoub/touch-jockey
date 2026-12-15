@@ -40,10 +40,12 @@ extension MixEngine {
 
     /// Echo out: the echo comes on now, the track stops on its next beat, and the echoes ring
     /// out over the silence (or under the other track). A way to end a track cleanly at any time.
-    public func echoOut(deck i: Int) {
+    /// `every`: stop on the next multiple of that many beats instead (4 = the next bar line, as
+    /// **Auto**'s echo cut uses it).
+    public func echoOut(deck i: Int, every beats: Double = 1) {
         guard decks.indices.contains(i) else { return }
         let d = decks[i]
-        guard d.isPlaying, !d.echoingOut, !d.braking, let timing = heardTime(deck: i, ofNextBoundary: 1) else { return }
+        guard d.isPlaying, !d.echoingOut, !d.braking, let timing = heardTime(deck: i, ofNextBoundary: beats) else { return }
         d.echoingOut = true
         d.echoOn = true
         d.echo.feedback = Deck.echoOutFeedback
