@@ -64,6 +64,10 @@ final class AppModel: ObservableObject {
     @Published var autoGenres: Set<String> = Set(UserDefaults.standard.stringArray(forKey: SettingsKey.autoGenres) ?? []) {
         didSet { UserDefaults.standard.set(autoGenres.sorted(), forKey: SettingsKey.autoGenres) }
     }
+    /// How Auto steers the energy over a set (its Vibe menu): steady by default.
+    @Published var autoArc: AutoArc = AutoArc(rawValue: UserDefaults.standard.string(forKey: SettingsKey.autoArc) ?? "") ?? .steady {
+        didSet { UserDefaults.standard.set(autoArc.rawValue, forKey: SettingsKey.autoArc) }
+    }
     /// Handoffs Auto finished this session (level 0's 'watch one' step).
     private var autoHandoffs = 0
     private(set) lazy var auto = AutoDJ(self)
@@ -220,15 +224,26 @@ final class AppModel: ObservableObject {
         applyLaunchArguments()
     }
 
-    /// Developer shortcuts: `--a <file> --b <file> --volume 0.3` preload decks and set the master volume.
+    /// Developer shortcuts: `--a <file> --b <file> --volume 0.3` preload decks and set the master volume;
+    /// `--from <beat>` parks deck A there, and `--auto` turns Auto on once deck A is loaded (or
+    /// at once without `--a`), for watching a transition without clicking.
     private func applyLaunchArguments() {
         let args = ProcessInfo.processInfo.arguments
         func value(_ flag: String) -> String? {
             guard let i = args.firstIndex(of: flag), i + 1 < args.count else { return nil }
             return args[i + 1]
         }
+        let auto = args.contains("--auto")
         if let v = value("--volume").flatMap(Float.init) { mix.engine.mainMixerNode.outputVolume = v }
-        if let a = value("--a") { loadTrack(URL(fileURLWithPath: a), into: 0) }
+        if let a = value("--a") {
+            loadTrack(URL(fileURLWithPath: a), into: 0) { [weak self] ok in
+                guard let self, ok else { return }
+                if let f = value("--from").flatMap(Double.init) { self.mix.seek(deck: 0, toBeat: f) }
+                if auto { self.setAuto(true) }
+            }
+        } else if auto {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in self?.setAuto(true) }
+        }
         if let b = value("--b") { loadTrack(URL(fileURLWithPath: b), into: 1) }
     }
 
@@ -415,11 +430,12 @@ final class AppModel: ObservableObject {
     }
 
     /// Library tracks good enough to mix with: a confident BPM and at least three minutes long
-    /// (long enough for a few phrases, and no radio liners).
-    static func usableTracks(_ tracks: [LibraryTrack], avoiding avoid: Set<String>) -> [LibraryTrack] {
+    /// (long enough for a few phrases, and no radio liners). `minConfidence`: how sure the BPM must
+    /// be (below 0.25 it's a guess; Auto asks for 0.5 where it can, see `AutoDJ`).
+    static func usableTracks(_ tracks: [LibraryTrack], avoiding avoid: Set<String>, minConfidence: Double = 0.25) -> [LibraryTrack] {
         tracks.filter { t in
             guard let bpm = t.bpm, bpm > 0 else { return false }
-            return (t.bpmConfidence ?? 1) >= 0.25 && t.duration >= 180 && !avoid.contains(t.path)
+            return (t.bpmConfidence ?? 1) >= minConfidence && t.duration >= 180 && !avoid.contains(t.path)
         }
     }
 
@@ -446,17 +462,24 @@ final class AppModel: ObservableObject {
     /// The tracks in `usable` that may follow the outgoing deck's track, best first (see
     /// `TrackPicker`). `readyWeight` is how much a track already on this Mac counts; `recentArtists`
     /// are the artists played before the outgoing track, most recent first.
-    func rankedNext(in usable: [LibraryTrack], readyWeight: Double, recentArtists: [String] = []) -> [TrackPicker.Scored] {
+    ///
+    /// Auto passes more: `bpm`, the tempo the playing deck will be heard at when the next blend
+    /// starts (its own grid's tempo otherwise), and `energy`, its energy arc's target (with whether
+    /// the arc is rising), which brings each track's energy (`TrackProfiles`) into the score.
+    func rankedNext(in usable: [LibraryTrack], readyWeight: Double, recentArtists: [String] = [],
+                    bpm heardBPM: Double? = nil, energy: (target: Double, rising: Bool)? = nil) -> [TrackPicker.Scored] {
         let out = mix.outgoing, d = mix.decks[out]
-        guard let bpm = d.grid?.bpm else { return [] }
+        guard let bpm = heardBPM ?? d.grid?.bpm else { return [] }
         let path = loadedPaths[out]
         let ctx = TrackPicker.Context(bpm: bpm, key: d.key, genre: path.flatMap { library.track(at: $0)?.genre },
                                       title: decks[out].title, artist: decks[out].artist, path: path,
-                                      recentArtists: recentArtists)
+                                      recentArtists: recentArtists, targetEnergy: energy?.target, rising: energy?.rising ?? false)
+        let profiles = TrackProfiles.shared
         let cands = usable.map { t in
             TrackPicker.Candidate(t, readiness: !library.isLocal(t) ? .remote
                                     : AnalysisCache.has(t.url, stamp: t.stamp) ? .analysed : .local,
-                                  liked: library.crates.has(t.path, tag: "Like"))
+                                  liked: library.crates.has(t.path, tag: "Like"),
+                                  energy: energy == nil ? nil : profiles.energy(t))
         }
         return TrackPicker.ranked(cands, after: ctx, readyWeight: readyWeight)
     }
