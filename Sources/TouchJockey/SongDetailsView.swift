@@ -20,6 +20,9 @@ struct SongDetailsView: View {
     @State private var album = ""
     @State private var genre = ""
     @State private var file: LibraryTrack?
+    /// The genre guessed from the audio, when that's what the library shows: kept as it is, it
+    /// stays a guess rather than becoming the user's own.
+    @State private var guessedGenre: String?
     /// Crates the track will be in, by id, and new crates to make for it, by name.
     @State private var inCrates: Set<UUID> = []
     @State private var newCrates: [String] = []
@@ -53,7 +56,7 @@ struct SongDetailsView: View {
                 field("Title", $title, file?.title, .title)
                 field("Artist", $artist, file?.artist, .artist)
                 field("Album", $album, (file?.album).flatMap { $0.isEmpty ? nil : $0 } ?? "No album", .album)
-                field("Genre", $genre, file?.genre ?? "No genre", .genre)
+                field("Genre", $genre, guessedGenre ?? file?.genre ?? "No genre", .genre)
             }
             Text((target.path as NSString).lastPathComponent)
                 .font(.tj(10.5)).foregroundColor(TJ.mute).lineLimit(1).truncationMode(.middle)
@@ -170,6 +173,7 @@ struct SongDetailsView: View {
         artist = shown?.artist ?? ""
         album = shown?.album ?? ""
         genre = shown?.genre ?? ""
+        guessedGenre = shown?.genreGuessed == true ? shown?.genre : nil
         inCrates = Set(lib.crates.crates.filter { lib.crates.contains($0.id, target.path) }.map(\.id))
         tags = Set(lib.crates.tags(of: target.path))
         focused = .title
@@ -227,7 +231,8 @@ struct SongDetailsView: View {
         let noAlbum = album.trimmingCharacters(in: .whitespaces).isEmpty && !(file?.album ?? "").isEmpty
         let d = DetailOverrides.Details(title: override(title, file?.title), artist: override(artist, file?.artist),
                                         album: noAlbum ? "-" : override(album, file?.album))
-        lib.setDetails(path: target.path, details: d, genre: override(genre, file?.genre))
+        let keepsGuess = guessedGenre != nil && genre.trimmingCharacters(in: .whitespaces) == guessedGenre
+        lib.setDetails(path: target.path, details: d, genre: keepsGuess ? nil : override(genre, file?.genre))
 
         let path = target.path, wantCrates = inCrates, makeCrates = newCrates, wantTags = tags
         lib.editCrates { c in

@@ -14,10 +14,10 @@ public struct GenreOverrides: Equatable {
 
     public func genre(for path: String) -> String? { genres[path] }
 
-    /// A blank genre removes the override, so the file's tag shows again.
+    /// A blank genre removes the override, so the file's tag shows again. Spelled the standard
+    /// way (`GenreNames`): "deep-house" is saved as "Deep House".
     public mutating func set(_ genre: String?, for path: String) {
-        let g = genre?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        genres[path] = g.isEmpty ? nil : g
+        genres[path] = GenreNames.normalize(genre)
     }
 
     /// The track with its overridden genre, if it has one.

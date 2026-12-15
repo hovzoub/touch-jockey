@@ -417,6 +417,18 @@ final class LibraryModel: ObservableObject {
         }
     }
 
+    /// Shows one genre for many tracks (the library's multiple selection); nil puts back the files' own.
+    func setGenre(paths: [String], genre: String?) {
+        storeQueue.async {
+            self.store.setGenre(genre, for: paths)
+            let updated = paths.compactMap { self.store.track(at: $0) }
+            DispatchQueue.main.async {
+                let index = Dictionary(self.tracks.enumerated().map { ($1.path, $0) }, uniquingKeysWith: { a, _ in a })
+                for u in updated { if let i = index[u.path] { self.tracks[i].genre = u.genre; self.tracks[i].genreGuessed = u.genreGuessed } }
+            }
+        }
+    }
+
     // MARK: Deleting
 
     /// What deleting a track removes, for the confirmation to spell out.

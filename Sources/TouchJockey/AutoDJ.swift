@@ -214,8 +214,10 @@ final class AutoDJ {
             base = base.filter { paths.contains($0.path) }
         }
         if let tag = lib.tagFilter { base = base.filter { lib.crates.has($0.path, tag: tag) } }
-        let vibe = Set(m.autoGenres.map { $0.lowercased() })
-        if !vibe.isEmpty { base = base.filter { $0.genre.map { vibe.contains($0.lowercased()) } ?? false } }
+        // Any one of a track's genres in the vibe will do; compared by `GenreNames.key`, so a vibe
+        // chosen before the genres were cleaned up ("deep house") still finds "Deep House".
+        let vibe = Set(m.autoGenres.map(GenreNames.key))
+        if !vibe.isEmpty { base = base.filter { !vibe.isDisjoint(with: GenreNames.split($0.genre).map(GenreNames.key)) } }
         return base
     }
 

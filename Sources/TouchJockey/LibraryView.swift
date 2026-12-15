@@ -9,7 +9,11 @@ struct LibraryView: View {
     @EnvironmentObject var m: AppModel
     @EnvironmentObject var gs: GetSongsModel
     @FocusState private var searchFocused: Bool
-    @State private var selection: String?
+    /// The selected tracks: a click selects one, ⌘-click adds or removes one, ⇧-click a run.
+    @State private var selection: Set<String> = []
+    /// Where a ⇧-click run starts: the last track clicked without ⇧.
+    @State private var anchor: String?
+    @State private var bulkGenre: GenreBulkTarget?
     @State private var hovered: String?
     @State private var sortKey: SortKey? = nil
     @State private var ascending = true
@@ -58,6 +62,7 @@ struct LibraryView: View {
         .background(Button("") { searchFocused = true }.keyboardShortcut("f").opacity(0))
         .sheet(item: $prompt) { p in NamePromptView(prompt: p) }
         .sheet(item: $editing) { t in SongDetailsView(target: t).environmentObject(lib) }
+        .sheet(item: $bulkGenre) { t in GenreBulkView(target: t).environmentObject(lib) }
     }
 
     // MARK: Header: title, search, Recent/All, status
@@ -140,7 +145,7 @@ struct LibraryView: View {
 
                 **Key** is shown in Camelot notation (for example **8A**). Keys that sit next to each other on the Camelot wheel blend smoothly: **green** means the same key or a neighbour of the playing track, **gold** two steps away, **red** a likely clash.
 
-                **Genre** comes from the file's own tag, so it's often broad: "House" covers everything from melodic techno to tech house.
+                **Genre** comes from the file's own tag, so it's often broad: "House" covers everything from melodic techno to tech house. Spellings are tidied ("deep-house" shows as **Deep House**), and a track can have up to four genres. To give several tracks one genre, **⌘-click** or **⇧-click** to select them, then **right-click** one. Genres in *italics* are guessed by Touch Jockey from the audio, for tracks whose tag is missing or vague; **right-click** a track to set your own.
 
                 **Crates** are your own lists of tracks, for a set or a mood. **Tags** are short labels such as **Warm-up**, **Peak** or **Vocal**. **Right-click** a track to edit it: its title, artist, album, genre, crates and tags. The **Crates** and **Tags** buttons show one crate or one tag.
 
@@ -163,7 +168,7 @@ struct LibraryView: View {
 
                 **BPM?** A question mark means the beat was weak, so the tempo is a guess.
 
-                **Genre** comes from the file's own tag, so it's often broad.
+                **Genre** comes from the file's own tag, so it's often broad. **⌘-click** or **⇧-click** several tracks, then **right-click**, to give them all one genre. Genres in *italics* are guessed by Touch Jockey from the audio, for tracks whose tag is missing or vague; **right-click** a track to set your own.
 
                 **Crates** and **Tags**: right-click a track to add it to a crate or tag it; the buttons show one crate or one tag.
 
@@ -247,7 +252,7 @@ struct LibraryView: View {
     }
 
     private func row(_ t: LibraryTrack) -> some View {
-        let selected = selection == t.path
+        let selected = selection.contains(t.path)
         let isHovered = hovered == t.path
         return HStack(spacing: gap) {
             textCells(t)
@@ -264,8 +269,33 @@ struct LibraryView: View {
         .onHover { hovered = $0 ? t.path : (hovered == t.path ? nil : hovered) }
         .pointingHandCursor()
         .onTapGesture(count: 2) { m.load(t.url, into: m.incomingForLoading) }
-        .onTapGesture { selection = t.path }
-        .onRightClick { selection = t.path; editing = SongDetailsTarget(path: t.path) }
+        .onTapGesture { click(t.path) }
+        .onRightClick {
+            if selection.count > 1, selection.contains(t.path) {
+                bulkGenre = GenreBulkTarget(paths: rows.map(\.path).filter(selection.contains))
+            } else {
+                selection = [t.path]; anchor = t.path
+                editing = SongDetailsTarget(path: t.path)
+            }
+        }
+    }
+
+    /// A click selects one track; ⌘-click adds or removes it; ⇧-click selects the run from the last click.
+    private func click(_ path: String) {
+        let flags = NSEvent.modifierFlags
+        if flags.contains(.shift), let a = anchor {
+            let order = rows.map(\.path)
+            if let i = order.firstIndex(of: a), let j = order.firstIndex(of: path) {
+                selection.formUnion(order[min(i, j)...max(i, j)])
+                return
+            }
+        }
+        if flags.contains(.command) {
+            if selection.contains(path) { selection.remove(path) } else { selection.insert(path) }
+        } else {
+            selection = [path]
+        }
+        anchor = path
     }
 
     private var emptyText: String {
@@ -290,7 +320,8 @@ struct LibraryView: View {
             .frame(width: w.artist, alignment: .leading)
         Text(t.album).font(.tj(12)).foregroundColor(TJ.mute).lineLimit(1)
             .frame(width: w.album, alignment: .leading)
-        Text(t.genre ?? "").font(.tj(12)).foregroundColor(TJ.mute).lineLimit(1)
+        // A genre guessed from the audio (`GenreSuggestions`) is in italics.
+        Text(t.genre ?? "").font(.tj(12)).italic(t.genreGuessed == true).foregroundColor(TJ.mute).lineLimit(1)
             .frame(width: w.genre, alignment: .leading)
         HStack(spacing: 4) {
             ForEach(lib.crates.tags(of: t.path), id: \.self) { tag in

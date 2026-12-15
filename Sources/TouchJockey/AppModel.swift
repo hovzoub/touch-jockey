@@ -61,7 +61,9 @@ final class AppModel: ObservableObject {
     /// **Auto**: Touch Jockey picks and mixes the tracks by itself (see `AutoDJ`).
     @Published private(set) var autoOn = false
     /// The genres Auto keeps to (the vibe), as the library writes them; empty for any genre.
-    @Published var autoGenres: Set<String> = Set(UserDefaults.standard.stringArray(forKey: SettingsKey.autoGenres) ?? []) {
+    /// Saved names are spelled the standard way (`GenreNames`) as they load.
+    @Published var autoGenres: Set<String> = Set((UserDefaults.standard.stringArray(forKey: SettingsKey.autoGenres) ?? [])
+                                                    .compactMap(GenreNames.canonical)) {
         didSet { UserDefaults.standard.set(autoGenres.sorted(), forKey: SettingsKey.autoGenres) }
     }
     /// Handoffs Auto finished this session (level 0's 'watch one' step).
