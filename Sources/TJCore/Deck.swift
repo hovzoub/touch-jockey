@@ -212,7 +212,9 @@ public final class Deck {
     public var outputGain: Float { output.outputVolume }
 
     /// Plays from a beat index (0 = first downbeat), starting at a host time (nil = now).
-    func play(fromBeat beat: Double, atHostTime host: UInt64?) {
+    /// `onOwnClock`: take `host` as it is on the player's own clock (to start two stopped decks
+    /// together), instead of converting it from the true system clock.
+    func play(fromBeat beat: Double, atHostTime host: UInt64?, onOwnClock: Bool = false) {
         guard let f = file, let g = grid else { return }
         let drift = clockDrift()   // read while the player still has a render time
         player.stop()
@@ -226,7 +228,9 @@ public final class Deck {
             echoTailFromLastTrack = false
             if !echoOn { echo.reset() }   // the last track's echoes would sound like the echo is on
         }
-        if let host {
+        if let host, onOwnClock {
+            player.play(at: AVAudioTime(hostTime: host))
+        } else if let host {
             // `host` is on the true system clock; the player counts time on its own, drifted
             // clock (see `clockDrift`), and that clock runs at the stretch rate, since the player
             // sits before the time-stretcher: a start `lead` seconds away comes `lead / rate`

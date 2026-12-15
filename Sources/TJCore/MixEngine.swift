@@ -548,10 +548,12 @@ public final class MixEngine {
             inc.timePitch.rate = 1
             lockedDeck = nil
         }
-        // Far enough ahead that both players are scheduled before the first one sounds.
+        // Far enough ahead that both players are scheduled before the first one sounds. Both are
+        // stopped, so neither clock has a drift worth reading (a stopped player's is stale): they
+        // take the same time on their own clocks, which lines them up.
         let host = mach_absolute_time() + AVAudioTime.hostTime(forSeconds: 0.08)
-        out.play(fromBeat: outFrom, atHostTime: host)
-        inc.play(fromBeat: inStart, atHostTime: host)
+        out.play(fromBeat: outFrom, atHostTime: host, onOwnClock: true)
+        inc.play(fromBeat: inStart, atHostTime: host, onOwnClock: true)
         out.pausedBeat = nil
         inc.pausedBeat = nil
         incomingStartBeat = outFrom
