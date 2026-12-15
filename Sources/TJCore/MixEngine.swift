@@ -78,21 +78,82 @@ public final class MixEngine {
 
     // MARK: Outputs: speakers and headphones
     //
-    //   deck output ──► programBus ──┬──────────────────────────► router in 1–2 ──► speakers
-    //                                └─► headProgram ─┐
-    //   deck cueSend ──► cueBus ─────────────────────┴─► headBus ─► router in 3–4 ──► headphones
-    //
-    // The router is Apple's matrix mixer: it puts the speaker mix on the output's first two
-    // channels and the headphone mix on the headphones' two (see `AudioOutputs`).
+    // Matrix inputs 1–2 carry the program and 3–4 carry the cue sends.
+    // Route the program to the speakers at unity and blend the two input
+    // pairs independently on the headphone outputs. Each bus renders once.
 
     /// Both decks after their faders: what the speakers play.
     let programBus = AVAudioMixerNode()
     /// Decks sent to the headphones (their cue sends).
     let cueBus = AVAudioMixerNode()
-    /// The speaker mix, on its way into the headphones.
-    let headProgram = AVAudioMixerNode()
-    /// What the headphones play: the cue bus and the speaker mix, balanced by `cueMix`.
-    let headBus = AVAudioMixerNode()
+    private let outputDelay = OutputDelay()
+    public static let maximumDelayMS = OutputDelay.limit
+    public private(set) var outputDelayMS = 0
+    public var canAdjustDelay: Bool { hasHeadphones && outputDelay.available }
+
+    /// Positive delays headphones, negative delays speakers, relative to each other.
+    public func setOutputDelay(milliseconds: Int) {
+        guard canAdjustDelay else { return }
+        let value = min(Self.maximumDelayMS, max(-Self.maximumDelayMS, milliseconds))
+        guard value != outputDelayMS else { return }
+        outputDelayMS = value
+        updateDelay()
+        onChange?()
+    }
+
+    private func updateDelay(reset: Bool = false) {
+        outputDelay.configure(first: headChannel, milliseconds: outputDelayMS, speakerGain: speakerVolume,
+                              headphoneGain: headphoneVolume, reset: reset)
+    }
+
+    private let timingPlayer = AVAudioPlayerNode()
+    private var timingTest: UUID?
+    public var testingTiming: Bool { timingTest != nil }
+
+    /// A short, uneven pulse pattern is easier to align than a constant beat.
+    /// Both outputs use the same program signal and their own volume controls.
+    public func startTimingTest() {
+        guard canAdjustDelay, engine.isRunning, !testingTiming, !decks.contains(where: { $0.isPlaying }),
+              speakerVolume > 0, headphoneVolume > 0 else { return }
+        let format = Deck.chainFormat
+        let rate = format.sampleRate
+        let frames = AVAudioFrameCount(6 * rate)
+        guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frames),
+              let data = buffer.floatChannelData else { return }
+        buffer.frameLength = frames
+        for channel in 0...1 {
+            data[channel].update(repeating: 0, count: Int(frames))
+            for time in [0.2, 0.95, 2.4, 2.75] {
+                for i in 0..<Int(0.055 * rate) {
+                    let t = Double(i) / rate
+                    let envelope = min(1, t * 500) * exp(-95 * t)
+                    data[channel][Int(time * rate) + i] = Float(0.17 * envelope * sin(2 * .pi * 930 * t))
+                }
+            }
+        }
+        let token = UUID()
+        timingTest = token
+        updateDelay(reset: true)
+        applyHeadphoneMix()
+        timingPlayer.scheduleBuffer(buffer, completionCallbackType: .dataPlayedBack) { [weak self] _ in
+            DispatchQueue.main.async {
+                guard let self, self.timingTest == token else { return }
+                self.stopTimingTest()
+            }
+        }
+        timingPlayer.play()
+        onChange?()
+    }
+
+    public func stopTimingTest() {
+        guard testingTiming else { return }
+        timingTest = nil
+        timingPlayer.stop()
+        updateDelay(reset: true)
+        if engine.isRunning { applyHeadphoneMix() }
+        onChange?()
+    }
+
     let router: AVAudioUnit
     /// The router node, whose output carries every channel before the master volume. For tests and meters.
     public var routerNode: AVAudioNode { router }
@@ -101,9 +162,13 @@ public final class MixEngine {
     public private(set) var cue: [Bool] = [false, false]
     /// Headphone mix: 0 = only the cued decks, 1 = only the speaker mix. Both full at the centre.
     public private(set) var cueMix: Double = 0.5
+    /// Independent linear output gains, downstream of the headphone cue/mix blend.
+    public private(set) var speakerVolume = 1.0
+    public private(set) var headphoneVolume = 1.0
     /// The output device the speakers play on, and the headphones' device (nil = no headphones).
     public private(set) var speakers: AudioOutputs.Device?
     public private(set) var headphones: AudioOutputs.Device?
+    public private(set) var outputIssue: String?
     public var hasHeadphones: Bool { headphones != nil }
     /// The devices asked for (UIDs; nil speakers = the system default), kept for re-applying
     /// after a device change.
@@ -112,11 +177,19 @@ public final class MixEngine {
     /// First output channel of the headphones (nil = none).
     private var headChannel: Int?
     private var reconfiguring = false
-    /// How far the speakers' sound lags the render, in seconds (see `AudioOutputs.outputLatency`),
-    /// measured on the device the engine last started on.
-    public private(set) var outputLatency: Double = 0
+    private var deviceLatency: Double = 0
+    /// Include any extra speaker delay when resuming from the last audible beat.
+    public var outputLatency: Double { deviceLatency + Double(max(0, -outputDelayMS)) / 1000 }
 
-    public init() {
+    private var configurationObserver: NSObjectProtocol?
+    private var configurationCheck: DispatchWorkItem?
+
+    private let outputDevices: () -> [AudioOutputs.Device]
+    private var headphoneRetry: DispatchWorkItem?
+    private var failedJoins = 0
+
+    public init(outputDevices: @escaping () -> [AudioOutputs.Device] = AudioOutputs.devices) {
+        self.outputDevices = outputDevices
         decks = [Deck(name: "A"), Deck(name: "B")]
         let desc = AudioComponentDescription(componentType: kAudioUnitType_Mixer, componentSubType: kAudioUnitSubType_MatrixMixer,
                                              componentManufacturer: kAudioUnitManufacturer_Apple, componentFlags: 0, componentFlagsMask: 0)
@@ -124,50 +197,74 @@ public final class MixEngine {
         var unit: AVAudioUnit?
         AVAudioUnit.instantiate(with: desc, options: .loadInProcess) { u, _ in unit = u }
         router = unit!
+        outputDelay.install(on: router.audioUnit)
         var inputs: UInt32 = 2, outputs: UInt32 = 1
         AudioUnitSetProperty(router.audioUnit, kAudioUnitProperty_ElementCount, kAudioUnitScope_Input, 0, &inputs, 4)
         AudioUnitSetProperty(router.audioUnit, kAudioUnitProperty_ElementCount, kAudioUnitScope_Output, 0, &outputs, 4)
-        for n in [programBus, cueBus, headProgram, headBus, router] as [AVAudioNode] { engine.attach(n) }
+        for n in [programBus, cueBus, router] as [AVAudioNode] { engine.attach(n) }
         for (i, d) in decks.enumerated() { d.attach(to: engine, program: programBus, cue: cueBus, bus: AVAudioNodeBus(i)) }
+        engine.attach(timingPlayer)
+        engine.connect(timingPlayer, to: programBus, fromBus: 0, toBus: 2, format: Deck.chainFormat)
         // Wire each deck at the chain format so the engine can start before any track is loaded.
         for d in decks { d.wire(in: engine) }
         wireBuses()
         wireOutputs()
         applyGains()
         applyCue()
-        NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main) { [weak self] _ in
-            guard let self, !self.reconfiguring else { return }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { self.configurationChanged() }
+        // Core Audio can stop the graph during a device switch, even after start() returns.
+        // Never block its notification thread waiting for the main queue.
+        configurationObserver = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: nil) { [weak self] _ in
+            DispatchQueue.main.async { self?.scheduleConfigurationCheck() }
         }
     }
 
-    /// After `setOutputs`, the device switch is still settling: the engine announces the change a
-    /// moment later and re-wires its last stage for the device's stereo pair. Until then, wire again.
-    private var settlingUntil = Date.distantPast
+    deinit {
+        headphoneRetry?.cancel()
+        configurationCheck?.cancel()
+        if let configurationObserver { NotificationCenter.default.removeObserver(configurationObserver) }
+        engine.stop()
+        outputDelay.remove(from: router.audioUnit)
+        if let aggregate { AudioOutputs.destroyAggregate(aggregate) }
+    }
 
-    /// The output hardware changed. Our own device switch, settling: wire the outputs again. Anything
-    /// else (headphones unplugged, a device added): set up the chosen devices from scratch.
+    private func scheduleConfigurationCheck() {
+        configurationCheck?.cancel()
+        let check = DispatchWorkItem { [weak self] in self?.configurationChanged() }
+        configurationCheck = check
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15, execute: check)
+    }
+
     private func configurationChanged() {
-        guard !reconfiguring else { return }
-        if Date() < settlingUntil {
-            reconfiguring = true
-            defer { reconfiguring = false }
-            pauseForDeviceSwitch()
-            engine.stop()
-            wireOutputs()
-            try? start()
-            applyCue()
-            onChange?()
-        } else {
+        guard !reconfiguring, let speakers else { return }
+        let devices = outputDevices()
+        let currentSpeaker = devices.first { $0.uid == speakers.uid }
+        let sameOutput = wantSpeakers != nil || AudioOutputs.defaultOutput() == speakers.id
+        if !sameOutput || currentSpeaker != speakers ||
+            headphones.map({ !devices.contains($0) }) == true ||
+            (aggregate.map { AudioOutputs.outputChannels($0) < speakers.channels + 2 } ?? false) {
             setOutputs(speakers: wantSpeakers, headphones: wantHeadphones)
+            return
         }
+        // Ignore late notifications for a healthy route. Rebuilding it would pause a new mix.
+        guard !routeMatches(speaker: speakers) else { return }
+        reconfiguring = true
+        defer { reconfiguring = false }
+        pauseForDeviceSwitch()
+        previewing.removeAll()
+        if !startOutput(speaker: speakers) { rejectOutput() }
+        onChange?()
     }
 
     public func start() throws {
+        updateDelay(reset: true)
         engine.prepare()
         try engine.start()
         applyRouting()
-        if let id = speakers?.id ?? AudioOutputs.defaultOutput() { outputLatency = AudioOutputs.outputLatency(id) }
+        if !reconfiguring, aggregate == nil {
+            let id = engine.outputNode.auAudioUnit.deviceID
+            speakers = outputDevices().first { $0.id == id }
+            deviceLatency = AudioOutputs.outputLatency(id)
+        }
     }
 
     /// Pauses the playing decks for a device switch, each where it was last **heard**. The player
@@ -185,16 +282,57 @@ public final class MixEngine {
         }
     }
 
+    private func routeMatches(speaker: AudioOutputs.Device) -> Bool {
+        let channels = AVAudioChannelCount(headChannel.map { $0 + 2 } ?? min(2, speaker.channels))
+        return engine.outputNode.auAudioUnit.deviceID == (aggregate ?? speaker.id)
+            && hardwareFormat.channelCount >= channels
+            && engine.mainMixerNode.outputFormat(forBus: 0).channelCount >= channels
+            && engine.outputNode.inputFormat(forBus: 0).channelCount >= channels
+            && engine.isRunning
+    }
+
+    /// A new device can invalidate the first start as it publishes its stream format.
+    /// Retry the selected route only, without recreating the aggregate or falling back.
+    private func startOutput(speaker: AudioOutputs.Device) -> Bool {
+        stopTimingTest()
+        let target = aggregate ?? speaker.id
+        for attempt in 0..<3 {
+            engine.stop()
+            do {
+                if engine.outputNode.auAudioUnit.deviceID != target {
+                    try engine.outputNode.auAudioUnit.setDeviceID(target)
+                }
+                wireOutputs()
+                try start()
+                if routeMatches(speaker: speaker) {
+                    deviceLatency = AudioOutputs.outputLatency(speaker.id)
+                    applyCue()
+                    return true
+                }
+            } catch {
+                if attempt == 2 { return false }
+            }
+        }
+        return false
+    }
+
+    private func rejectOutput() {
+        engine.stop()
+        headChannel = nil
+        outputDelayMS = 0
+        speakers = nil
+        headphones = nil
+        if let a = aggregate { AudioOutputs.destroyAggregate(a); aggregate = nil }
+        outputIssue = "Speaker output unavailable. Choose an output in Settings → Audio."
+    }
+
     /// Wires the buses into the router once, at the decks' chain format. They never change with
     /// the device: re-connecting a mixer's output into another mixer after the engine has handled a
     /// device change trips an AVAudioEngine assertion (WillDisconnectFromMixer), an uncatchable crash.
     private func wireBuses() {
         let stereo = Deck.chainFormat
-        engine.connect(programBus, to: [AVAudioConnectionPoint(node: router, bus: 0), AVAudioConnectionPoint(node: headProgram, bus: 0)],
-                       fromBus: 0, format: stereo)
-        engine.connect(headProgram, to: headBus, fromBus: 0, toBus: 0, format: stereo)
-        engine.connect(cueBus, to: headBus, fromBus: 0, toBus: 1, format: stereo)
-        engine.connect(headBus, to: router, fromBus: 0, toBus: 1, format: stereo)
+        engine.connect(programBus, to: router, fromBus: 0, toBus: 0, format: stereo)
+        engine.connect(cueBus, to: router, fromBus: 0, toBus: 1, format: stereo)
     }
 
     /// Connects the router's output for the current output device: one channel per device
@@ -226,14 +364,65 @@ public final class MixEngine {
         set(kAudioUnitScope_Global, 0xFFFF_FFFF, 1)
         for b: UInt32 in 0..<2 { set(kAudioUnitScope_Input, b, 1, kMatrixMixerParam_Enable) }
         for c: UInt32 in 0..<4 { set(kAudioUnitScope_Input, c, 1) }
-        for c in 0..<n { set(kAudioUnitScope_Output, c, 1) }
+        // Start unused outputs silent. On a mono speaker device the headphone
+        // pair begins at channel 2, so only the first channel carries program.
+        for c in 0..<n { set(kAudioUnitScope_Output, c, 0) }
+        applySpeakerVolume()
+        applyHeadphoneVolume()
         for i: UInt32 in 0..<4 { for o in 0..<n { set(kAudioUnitScope_Global, (i << 16) | o, 0) } }
         // Speaker mix: left and right to channels 1 and 2 (both to channel 1 on a mono device).
         set(kAudioUnitScope_Global, (0 << 16) | 0, 1)
-        set(kAudioUnitScope_Global, (1 << 16) | min(1, n - 1), 1)
-        if let h = headChannel.map(UInt32.init), h + 1 < n {
-            set(kAudioUnitScope_Global, (2 << 16) | h, 1)
-            set(kAudioUnitScope_Global, (3 << 16) | (h + 1), 1)
+        set(kAudioUnitScope_Global, (1 << 16) | (headChannel == 1 ? 0 : min(1, n - 1)), 1)
+        applyHeadphoneMix()
+    }
+
+    /// Adjust just the selected output channels. The program bus also feeds the
+    /// headphones, so muting the speakers must leave that bus at full gain.
+    public func setSpeakerVolume(_ value: Double) {
+        guard value.isFinite else { return }
+        speakerVolume = min(1, max(0, value))
+        if engine.isRunning { applySpeakerVolume() }
+        updateDelay()
+        onChange?()
+    }
+
+    public func setHeadphoneVolume(_ value: Double) {
+        guard value.isFinite else { return }
+        headphoneVolume = min(1, max(0, value))
+        if engine.isRunning { applyHeadphoneVolume() }
+        updateDelay()
+        onChange?()
+    }
+
+    private func applySpeakerVolume() {
+        let count = min(2, headChannel ?? 2, Int(hardwareFormat.channelCount))
+        setOutputGain(speakerVolume, channels: 0..<count)
+    }
+
+    private func applyHeadphoneVolume() {
+        guard let first = headChannel, first + 1 < Int(hardwareFormat.channelCount) else { return }
+        setOutputGain(headphoneVolume, channels: first..<(first + 2))
+    }
+
+    private func setOutputGain(_ value: Double, channels: Range<Int>) {
+        for channel in channels {
+            AudioUnitSetParameter(router.audioUnit, kMatrixMixerParam_Volume, kAudioUnitScope_Output,
+                                  UInt32(channel), Float(value), 0)
+        }
+    }
+
+    /// Only change headphone crosspoints during a cue mix adjustment.
+    /// Clearing the entire matrix here would briefly mute the speakers.
+    private func applyHeadphoneMix() {
+        guard let first = headChannel, first + 1 < Int(hardwareFormat.channelCount) else { return }
+        let program = testingTiming ? 1 : Float(min(1, 2 * cueMix))
+        let cueLevel = Float(min(1, 2 * (1 - cueMix)))
+        for side: UInt32 in 0..<2 {
+            let output = UInt32(first) + side
+            AudioUnitSetParameter(router.audioUnit, kMatrixMixerParam_Volume, kAudioUnitScope_Global,
+                                  (side << 16) | output, program, 0)
+            AudioUnitSetParameter(router.audioUnit, kMatrixMixerParam_Volume, kAudioUnitScope_Global,
+                                  ((side + 2) << 16) | output, cueLevel, 0)
         }
     }
 
@@ -244,36 +433,119 @@ public final class MixEngine {
     /// same device they need four or more outputs, and use channels 3–4.
     @discardableResult
     public func setOutputs(speakers sUID: String?, headphones hUID: String?) -> Bool {
+        failedJoins = 0
+        return configureOutputs(speakers: sUID, headphones: hUID)
+    }
+
+    /// A speaker-only engine gets no configuration change when Bluetooth
+    /// headphones return. Look for the requested UID only while it is missing.
+    private func waitForHeadphones() {
+        headphoneRetry?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, let speakers = self.speakers, self.headphones == nil,
+                  let uid = self.wantHeadphones else { return }
+            let devices = self.outputDevices()
+            guard let hp = devices.first(where: { $0.uid == uid && $0.channels >= 2 }) else {
+                self.failedJoins = 0
+                self.reportHeadphoneWait("Headphones disconnected. Waiting for them to return.")
+                self.waitForHeadphones()
+                return
+            }
+            guard devices.contains(speakers) else {
+                self.scheduleConfigurationCheck()
+                return
+            }
+            guard hp.uid != speakers.uid || speakers.channels >= 4 else {
+                self.reportHeadphoneWait("Choose a separate stereo output for headphones in Settings → Audio.")
+                return
+            }
+            // Some device pairs cannot be aggregated. Don't repeatedly stop a
+            // working speaker route. A fresh reconnect or manual choice retries.
+            if self.failedJoins >= 3 {
+                self.reportHeadphoneWait("Headphones couldn't connect. Reselect them in Settings → Audio.")
+                self.waitForHeadphones()
+                return
+            }
+            // Switching to an aggregate stops the render graph. Never interrupt
+            // a playing or scheduled deck just because headphones appeared.
+            if self.decks.contains(where: { $0.isPlaying }) || !self.previewing.isEmpty {
+                self.reportHeadphoneWait("Headphones found. Pause both decks to reconnect.")
+                self.waitForHeadphones()
+                return
+            }
+            self.configureOutputs(speakers: self.wantSpeakers, headphones: uid)
+        }
+        headphoneRetry = work
+        let delay = failedJoins == 1 || failedJoins == 2 ? 2.0 : 1.0
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+    }
+
+    private func reportHeadphoneWait(_ message: String) {
+        guard outputIssue != message else { return }
+        outputIssue = message
+        onChange?()
+    }
+
+    @discardableResult
+    private func configureOutputs(speakers sUID: String?, headphones hUID: String?) -> Bool {
+        headphoneRetry?.cancel()
+        headphoneRetry = nil
         reconfiguring = true
         defer { reconfiguring = false }
+        stopTimingTest()
         wantSpeakers = sUID; wantHeadphones = hUID
-        let devs = AudioOutputs.devices()
-        let spk = sUID.flatMap { u in devs.first { $0.uid == u } }
-            ?? AudioOutputs.defaultOutput().flatMap { id in devs.first { $0.id == id } }
+        let devs = outputDevices()
+        let defaultID = AudioOutputs.defaultOutput()
+        let spk = devs.first { device in sUID.map { device.uid == $0 } ?? (device.id == defaultID) }
         let hp = hUID.flatMap { u in devs.first { $0.uid == u } }
         pauseForDeviceSwitch()
         previewing.removeAll()
         engine.stop()
-        if let a = aggregate { AudioOutputs.destroyAggregate(a); aggregate = nil }
-        var target = spk?.id
+        configurationCheck?.cancel()
+        // Keep the old device alive until the engine no longer targets it.
+        let previous = aggregate
+        aggregate = nil
+        defer {
+            if let previous { AudioOutputs.destroyAggregate(previous) }
+            onChange?()
+        }
+        guard let spk else { rejectOutput(); return false }
         headChannel = nil
-        if let spk, let hp {
+        if spk.uid != speakers?.uid || hp?.uid != headphones?.uid { outputDelayMS = 0 }
+        if let hp, hp.channels >= 2 {
             if hp.uid == spk.uid {
                 if spk.channels >= 4 { headChannel = 2 }
             } else if let a = AudioOutputs.makeAggregate(speakers: spk, headphones: hp) {
-                aggregate = a; target = a; headChannel = spk.channels
+                aggregate = a; headChannel = spk.channels
             }
         }
-        if let id = target { try? engine.outputNode.auAudioUnit.setDeviceID(id) }
+        if !startOutput(speaker: spk) {
+            // A returning Bluetooth device may publish channels before it can
+            // actually start. Keep the selected speakers available for playback.
+            guard let failed = aggregate else { rejectOutput(); return false }
+            aggregate = nil
+            headChannel = nil
+            let restored = startOutput(speaker: spk)
+            AudioOutputs.destroyAggregate(failed)
+            guard restored else { rejectOutput(); return false }
+        }
+        if headChannel == nil { outputDelayMS = 0 }
         speakers = spk
         headphones = headChannel == nil ? nil : hp
-        wireOutputs()
-        var ok = true
-        do { try start() } catch { ok = false }
-        applyCue()
-        settlingUntil = Date().addingTimeInterval(2)
-        onChange?()
-        return ok && (hUID == nil || headphones != nil)
+        scheduleConfigurationCheck()
+        outputIssue = nil
+        if hUID != nil && headphones == nil {
+            if let hp, hp.uid == spk.uid {
+                outputIssue = "Choose a separate stereo output for headphones in Settings → Audio."
+            } else {
+                let available = (hp?.channels ?? 0) >= 2
+                failedJoins = available ? failedJoins + 1 : 0
+                outputIssue = available ? "Headphones unavailable. Retrying the connection."
+                                        : "Headphones disconnected. Waiting for them to return."
+                waitForHeadphones()
+            }
+        }
+        return outputIssue == nil
     }
 
     /// Sends a deck to the headphones, or takes it off.
@@ -292,8 +564,7 @@ public final class MixEngine {
 
     private func applyCue() {
         for (i, d) in decks.enumerated() { d.cueSend.outputVolume = cue[i] ? 1 : 0 }
-        cueBus.outputVolume = Float(min(1, 2 * (1 - cueMix)))
-        headProgram.outputVolume = Float(min(1, 2 * cueMix))
+        applyHeadphoneMix()
     }
 
     // MARK: Tracks
@@ -351,6 +622,7 @@ public final class MixEngine {
 
     /// Starts the outgoing deck from its first downbeat at its natural tempo.
     public func playOutgoing() {
+        stopTimingTest()
         let d = decks[outgoing]
         d.timePitch.rate = 1
         d.play(fromBeat: 0, atHostTime: nil)
@@ -369,6 +641,7 @@ public final class MixEngine {
 
     /// Starts the incoming deck, synced, from where it's parked, at `host` (the outgoing deck's beat `beat`).
     private func startIncoming(host: UInt64, onBeat beat: Double) {
+        stopTimingTest()
         let inc = decks[incoming], out = decks[outgoing]
         guard !inc.isPlaying, let outBPM = out.playingBPM, let inGrid = inc.grid else { return }
         // On the beat either way; matched to the master's tempo only with SYNC on.
@@ -484,6 +757,7 @@ public final class MixEngine {
     /// playing, starts synced and lands on the outgoing deck's next beat, so it is never
     /// out of time; otherwise it plays at its own tempo too.
     public func play(deck i: Int) {
+        stopTimingTest()
         let d = decks[i]
         resetIfEnded(i)
         guard d.grid != nil, !d.isPlaying else { return }
@@ -513,6 +787,7 @@ public final class MixEngine {
     /// outgoing deck's tempo when SYNC is on. If one deck already plays, the other joins it on
     /// its next beat, as PLAY does.
     public func playAll() {
+        stopTimingTest()
         previewing.removeAll()
         for i in decks.indices { resetIfEnded(i) }
         let out = decks[outgoing], inc = decks[incoming]
@@ -659,6 +934,7 @@ public final class MixEngine {
     }
 
     public func stopAll() {
+        stopTimingTest()
         previewing.removeAll()
         for i in decks.indices { cancelBrake(deck: i) }
         for d in decks { d.stop(); d.pausedBeat = nil }
@@ -669,6 +945,7 @@ public final class MixEngine {
         for b in Band.allCases { cancelLaneMoves(b) }
         lanes = [.low: end, .mid: end, .high: end]
         applyGains()
+        updateDelay(reset: true)
         onChange?()
     }
 

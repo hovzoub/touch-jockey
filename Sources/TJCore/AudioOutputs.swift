@@ -117,6 +117,10 @@ public enum AudioOutputs {
         for _ in 0..<50 where outputChannels(id) < speakers.channels + headphones.channels {
             Thread.sleep(forTimeInterval: 0.02)
         }
+        guard outputChannels(id) >= speakers.channels + headphones.channels else {
+            destroyAggregate(id)
+            return nil
+        }
         return id
     }
 
