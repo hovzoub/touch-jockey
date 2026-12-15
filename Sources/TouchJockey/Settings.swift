@@ -37,6 +37,10 @@ enum SettingsKey {
     static let headphonesDevice = "headphonesDevice"
     /// The headphone cue mix, 0 (cued decks only) … 1 (speaker mix only).
     static let cueMix = "cueMix"
+    static let speakerVolume = "speakerVolume"
+    static let outputDelays = "outputDelaysByPair"
+    static let headphoneVolume = "headphoneVolume"
+    static let initialVolume = 0.15
 
     static func bool(_ key: String, default value: Bool) -> Bool {
         UserDefaults.standard.object(forKey: key) as? Bool ?? value
@@ -704,6 +708,23 @@ struct SettingsView: View {
         let speakers = m.speakers
         return VStack(alignment: .leading, spacing: 18) {
             VStack(alignment: .leading, spacing: 6) {
+                Text("Active speakers • " + (speakers?.name ?? "None")).font(.tj(13, weight: .semibold))
+                Text("Active headphones • " + (m.headphones?.name ?? "None")).font(.tj(13, weight: .semibold))
+                if let issue = m.outputIssue { Text(issue).font(.tj(12)).foregroundColor(TJ.gold) }
+                if m.headphones != nil {
+                    if m.mix.canAdjustDelay {
+                        OutputTimingView(ms: m.outputDelayMS, testing: m.testingTiming,
+                                         playing: m.decks.contains { $0.playing },
+                                         muted: m.speakerVolume == 0 || m.headphoneVolume == 0,
+                                         setDelay: m.setOutputDelay) {
+                            if m.testingTiming { m.mix.stopTimingTest() } else { m.mix.startTimingTest() }
+                        }
+                        .id([speakers?.uid, m.headphones?.uid])
+                        .padding(.vertical, 6)
+                    } else {
+                        Text("Timing adjustment unavailable.").font(.tj(12)).foregroundColor(TJ.gold)
+                    }
+                }
                 Text("Speakers").font(.tj(13, weight: .semibold))
                 deviceRow("System default" + (spkUID == nil ? speakers.map { " (\($0.name))" } ?? "" : ""), icon: "hifispeaker",
                           selected: spkUID == nil) { m.setOutputs(speakers: nil, headphones: hpUID) }
@@ -718,16 +739,18 @@ struct SettingsView: View {
                     deviceRow(d.uid == speakers?.uid ? "\(d.name), channels 3–4" : d.name, icon: "headphones",
                               selected: hpUID == d.uid) { m.setOutputs(speakers: spkUID, headphones: d.uid) }
                 }
-                if hpUID != nil && m.headphones == nil {
-                    Text(AudioOutputs.device(uid: hpUID!) == nil ? "Those headphones aren't connected." : "Those headphones couldn't be used with these speakers.")
-                        .font(.tj(12, weight: .semibold)).foregroundColor(TJ.rose)
-                }
             }
             Text("Changing an output pauses the decks.").font(.tj(12)).foregroundColor(TJ.mute)
         }
-        .onAppear { outputDevices = AudioOutputs.devices() }
-        .onChange(of: m.headphones) { _ in outputDevices = AudioOutputs.devices() }
-        .onChange(of: m.speakers) { _ in outputDevices = AudioOutputs.devices() }
+        .onDisappear { m.mix.stopTimingTest() }
+        // Control Center can add an AirPlay route without changing the current engine.
+        .task {
+            while !Task.isCancelled {
+                let devices = AudioOutputs.devices()
+                if outputDevices != devices { outputDevices = devices }
+                do { try await Task.sleep(nanoseconds: 1_000_000_000) } catch { break }
+            }
+        }
     }
 
     /// One choice in a device list: the whole row is the button, outlined when chosen.

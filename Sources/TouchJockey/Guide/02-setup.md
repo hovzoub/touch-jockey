@@ -7,6 +7,24 @@
 
 Deck A always stays on the left and deck B on the right. Only their roles swap, from outgoing to incoming and back.
 
+## Set the listening levels
+
+In **Settings → Audio**, choose one output for **Speakers** and a separate output for **Headphones**. For AirPlay, connect your AirPods first. In the Mac’s **Audio MIDI Setup**, click **+ → Connect AirPlay Device** and select your receiver. In Touch Jockey, choose **AirPlay** under **Speakers** and your AirPods under **Headphones**.
+
+Drag **Speakers** and **Headphones** in the mixer to adjust them independently. Drag all the way left to mute. Double-click to return to 15%. Touch Jockey remembers both levels. **CUE–MIX** chooses what you hear in the headphones.
+
+If the headphones disconnect, reconnect them to the Mac. Touch Jockey restores them when both decks are paused or stopped. Select **None** to cancel.
+
+## Line up the sound
+
+If you hear an echo, pause both decks and set both volumes low. In **Settings → Audio → Output timing**, click **Test sound**. The same four taps play on both outputs.
+
+- If the headphones play first, drag right to delay them. If the speakers play first, drag left.
+- Select **Fine** to zoom in by 50 ms on either side of the current delay. Click it again for the full range. Repeat the test and use the ±10 ms and ±1 ms buttons until each tap sounds like one. Click **Reset** to remove the delay.
+- Touch Jockey remembers the setting for each output pair. Different rooms may appear as the same AirPlay device, so test again after switching rooms or reconnecting.
+
+Delaying headphones also delays private cues. For quick cueing, reset the delay and monitor the mix in your headphones.
+
 ## Connect your phone
 
 Your phone is the instrument: you'll blend with your fingers.

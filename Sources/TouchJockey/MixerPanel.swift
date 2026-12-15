@@ -59,15 +59,19 @@ struct MixerPanel: View {
                 }
                 if allOnDevice, let note = onDeviceNote { onDeviceRow(note).padding(.leading, 12) }
                 Spacer()
-                if m.headphones != nil { cueMixControl }
+                ViewThatFits(in: .horizontal) {
+                    outputControls(showLabels: true)
+                    outputControls(showLabels: false)
+                }
+                .layoutPriority(-1)
                 if !mixerMode {
-                    Button("Back to \(m.decks[m.outgoing].name)") { m.mix.backToStable() }.tjButton(TJ.deck(m.outgoing))
+                    Button("Back to \(m.decks[m.outgoing].name)") { m.mix.backToStable() }.tjButton(TJ.deck(m.outgoing)).fixedSize()
                         .tip("**Back to \(m.decks[m.outgoing].name)**: move every handoff lane back to the outgoing deck, undoing the handoff so far.\n\nSame as a **two-finger tap** on the phone.")
                 }
                 Button { m.playAll() } label: { Label("Play all", systemImage: "play.fill") }
-                    .tjButton(TJ.mint).disabled(!m.canPlayAll)
+                    .tjButton(TJ.mint).disabled(!m.canPlayAll).fixedSize()
                     .tip("**Play all**: start both decks together, each from where it's parked, with their beats lined up.\n\nIf one deck is already playing, the other joins on its next beat.\n\nShortcut: **Space**")
-                Button("Stop all") { m.stopAll() }.tjButton(TJ.rose)
+                Button("Stop all") { m.stopAll() }.tjButton(TJ.rose).fixedSize()
                     .tip(mixerMode
                          ? "**Stop all**: stop both decks and send each back to its **cue point**: bar 1, unless you set one with CUE or **Practice tracks** parked it near the end.\n\nThe mixer's EQ and faders stay where they are."
                          : "**Stop all**: stop both decks, send each back to its **cue point**, and reset the handoff lanes.\n\nThe cue point is bar 1, unless you set one with CUE or **Practice tracks** parked the deck near its end.")
@@ -231,14 +235,50 @@ struct MixerPanel: View {
         }
     }
 
+    private func outputControls(showLabels: Bool) -> some View {
+        HStack(spacing: 12) {
+            outputLevel("Speakers", icon: "speaker.wave.2.fill", showLabel: showLabels,
+                        value: m.speakerVolume, color: TJ.mint, set: m.setSpeakerVolume)
+            if m.headphones != nil {
+                outputLevel("Headphones", icon: "headphones", showLabel: showLabels,
+                            value: m.headphoneVolume, color: TJ.lav, set: m.setHeadphoneVolume)
+                cueMixControl
+            }
+        }
+        .fixedSize(horizontal: true, vertical: false)
+    }
+
+    private func outputLevel(_ label: String, icon: String, showLabel: Bool, value: Double,
+                             color: Color, set: @escaping (Double) -> Void) -> some View {
+        let percent = value == 0 ? "Mute" : "\(max(1, Int((100 * value).rounded())))%"
+        return HStack(spacing: 5) {
+            Image(systemName: icon).foregroundColor(color)
+            if showLabel { Text(label).font(.tj(11, weight: .semibold)) }
+            MixerSlider(value: value, color: color, axis: .horizontal,
+                        resetTo: SettingsKey.initialVolume, readout: percent, set: set)
+                .frame(width: showLabel ? 105 : 90)
+        }
+        .font(.tj(12, weight: .semibold))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(label) volume")
+        .accessibilityValue(percent)
+        .accessibilityAdjustableAction { direction in
+            switch direction {
+            case .increment: set(min(1, value + 0.05))
+            case .decrement: set(max(0, value - 0.05))
+            @unknown default: break
+            }
+        }
+        .sliderTip("**\(label) volume** affects only this output in Touch Jockey. Drag left to mute. Double-click to reset to 15%.")
+    }
+
     /// What the headphones play: only the cued decks (left), only the speaker mix (right), or both.
     private var cueMixControl: some View {
         HStack(spacing: 6) {
-            Image(systemName: "headphones").foregroundColor(TJ.mute)
             Text("CUE").font(.tj(10, weight: .heavy)).tracking(1).foregroundColor(TJ.mute)
             MixerSlider(value: m.cueMix, color: TJ.mute, axis: .horizontal, fill: .none, detent: 0.5, resetTo: 0.5,
                         readout: m.cueMix <= 0.005 ? "cue only" : m.cueMix >= 0.995 ? "mix only" : nil) { m.setCueMix($0) }
-                .frame(width: 150 * UIScale.current)
+                .frame(width: 130)
                 .sliderTip("**Cue mix**: what your headphones play.\n\n**Left**: only the decks you've sent to the headphones. **Right**: only what the speakers play. **Centre**: both at full.\n\n**Double-click** to centre it.")
             Text("MIX").font(.tj(10, weight: .heavy)).tracking(1).foregroundColor(TJ.mute)
         }
@@ -358,7 +398,7 @@ struct MixerSlider: View {
                         .lineLimit(1).minimumScaleFactor(0.6)
                         .padding(.horizontal, 3)
                         .frame(maxWidth: .infinity, maxHeight: .infinity,
-                               alignment: vertical ? (killed ? .center : readoutAlignment(p: p, length: length)) : .trailing)
+                               alignment: vertical ? (killed ? .center : readoutAlignment(p: p, length: length)) : (value > 0.5 ? .leading : .trailing))
                         .padding(vertical ? .vertical : .horizontal, vertical ? 6 : 10)
                         .allowsHitTesting(false)
                 }

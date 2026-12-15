@@ -80,6 +80,12 @@ final class AppModel: ObservableObject {
     /// and the output devices in use (nil headphones = none).
     @Published var cue = [false, false]
     @Published var cueMix = 0.5
+    @Published private(set) var speakerVolume = SettingsKey.initialVolume
+    @Published private(set) var outputDelayMS = 0
+    @Published private(set) var testingTiming = false
+    private var timingPair: String?
+    @Published private(set) var headphoneVolume = SettingsKey.initialVolume
+    @Published var outputIssue: String?
     @Published var speakers: AudioOutputs.Device?
     @Published var headphones: AudioOutputs.Device?
     /// The level per technique the engine runs with: set by the Game mode level or by the
@@ -179,6 +185,9 @@ final class AppModel: ObservableObject {
             if self.canPlayAll { self.playAll() }
             return nil
         }
+        let ud = UserDefaults.standard
+        mix.setSpeakerVolume(ud.object(forKey: SettingsKey.speakerVolume) as? Double ?? SettingsKey.initialVolume)
+        mix.setHeadphoneVolume(ud.object(forKey: SettingsKey.headphoneVolume) as? Double ?? SettingsKey.initialVolume)
         do { try mix.start() } catch { status = "Audio engine failed to start: \(error.localizedDescription)" }
         mix.onChange = { [weak self] in self?.refresh() }
         mix.onHandoffReport = { [weak self] r in self?.record(r) }
@@ -212,7 +221,6 @@ final class AppModel: ObservableObject {
         mix.setLadder(progression.setup.ladder)
         tracker = LessonTracker(steps: progression.level.steps)
         mix.setCueMix(UserDefaults.standard.object(forKey: SettingsKey.cueMix) as? Double ?? 0.5)
-        let ud = UserDefaults.standard
         if ud.string(forKey: SettingsKey.speakersDevice) != nil || ud.string(forKey: SettingsKey.headphonesDevice) != nil {
             applyOutputs()
         }
@@ -220,14 +228,17 @@ final class AppModel: ObservableObject {
         applyLaunchArguments()
     }
 
-    /// Developer shortcuts: `--a <file> --b <file> --volume 0.3` preload decks and set the master volume.
+    /// Developer shortcuts: `--a <file> --b <file> --volume 0.3` preload decks and override both volumes for this launch only.
     private func applyLaunchArguments() {
         let args = ProcessInfo.processInfo.arguments
         func value(_ flag: String) -> String? {
             guard let i = args.firstIndex(of: flag), i + 1 < args.count else { return nil }
             return args[i + 1]
         }
-        if let v = value("--volume").flatMap(Float.init) { mix.engine.mainMixerNode.outputVolume = v }
+        if let v = value("--volume").flatMap(Double.init) {
+            mix.setSpeakerVolume(v)
+            mix.setHeadphoneVolume(v)
+        }
         if let a = value("--a") { loadTrack(URL(fileURLWithPath: a), into: 0) }
         if let b = value("--b") { loadTrack(URL(fileURLWithPath: b), into: 1) }
     }
@@ -598,6 +609,42 @@ final class AppModel: ObservableObject {
     func setEchoBeats(_ i: Int, _ beats: Double) { mix.setEchoBeats(deck: i, beats) }
     func echoOut(_ i: Int) { mix.echoOut(deck: i) }
     func brake(_ i: Int) { mix.brake(deck: i) }
+    func setSpeakerVolume(_ value: Double) {
+        mix.setSpeakerVolume(value)
+        UserDefaults.standard.set(mix.speakerVolume, forKey: SettingsKey.speakerVolume)
+    }
+
+    func setHeadphoneVolume(_ value: Double) {
+        mix.setHeadphoneVolume(value)
+        UserDefaults.standard.set(mix.headphoneVolume, forKey: SettingsKey.headphoneVolume)
+    }
+
+    func setOutputDelay(_ milliseconds: Int) {
+        guard let timingPair, mix.canAdjustDelay else { return }
+        mix.setOutputDelay(milliseconds: milliseconds)
+        var offsets = UserDefaults.standard.dictionary(forKey: SettingsKey.outputDelays) as? [String: Int] ?? [:]
+        offsets[timingPair] = mix.outputDelayMS == 0 ? nil : mix.outputDelayMS
+        UserDefaults.standard.set(offsets, forKey: SettingsKey.outputDelays)
+    }
+
+    /// Follow the actual devices, including idle Bluetooth rejoins and default-output changes.
+    private func refreshTiming() {
+        if speakers != mix.speakers || headphones != mix.headphones {
+            speakers = mix.speakers
+            headphones = mix.headphones
+            if let speakers, let headphones, mix.canAdjustDelay {
+                let pair = "\(speakers.uid.utf8.count):\(speakers.uid)\(headphones.uid)"
+                timingPair = pair
+                let saved = UserDefaults.standard.dictionary(forKey: SettingsKey.outputDelays)
+                mix.setOutputDelay(milliseconds: saved?[pair] as? Int ?? 0)
+            } else {
+                timingPair = nil
+            }
+        }
+        if outputDelayMS != mix.outputDelayMS { outputDelayMS = mix.outputDelayMS }
+        if testingTiming != mix.testingTiming { testingTiming = mix.testingTiming }
+    }
+
     func setCueMix(_ v: Double) {
         mix.setCueMix(v)
         UserDefaults.standard.set(mix.cueMix, forKey: SettingsKey.cueMix)
@@ -615,11 +662,7 @@ final class AppModel: ObservableObject {
     private func applyOutputs() {
         let ud = UserDefaults.standard
         let hp = ud.string(forKey: SettingsKey.headphonesDevice)
-        if !mix.setOutputs(speakers: ud.string(forKey: SettingsKey.speakersDevice), headphones: hp), hp != nil {
-            status = AudioOutputs.device(uid: hp!) == nil
-                ? "The headphones aren't connected. Plug them in, or choose others in Settings → Audio."
-                : "Couldn't use those headphones with these speakers. Choose others in Settings → Audio."
-        }
+        mix.setOutputs(speakers: ud.string(forKey: SettingsKey.speakersDevice), headphones: hp)
         refresh()
     }
     /// Turns Auto on or off. Turning it off leaves the music playing; `note` replaces the status line.
@@ -968,8 +1011,10 @@ final class AppModel: ObservableObject {
         if ladder != mix.ladder { ladder = mix.ladder }
         if cue != mix.cue { cue = mix.cue }
         if cueMix != mix.cueMix { cueMix = mix.cueMix }
-        if speakers != mix.speakers { speakers = mix.speakers }
-        if headphones != mix.headphones { headphones = mix.headphones }
+        if speakerVolume != mix.speakerVolume { speakerVolume = mix.speakerVolume }
+        if headphoneVolume != mix.headphoneVolume { headphoneVolume = mix.headphoneVolume }
+        if outputIssue != mix.outputIssue { outputIssue = mix.outputIssue }
+        refreshTiming()
         for i in 0..<2 {
             let d = mix.decks[i]
             decks[i].title = d.title
