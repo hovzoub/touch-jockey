@@ -756,7 +756,7 @@ struct ContentView: View {
                 if m.autoGenres.contains(g) { m.autoGenres.remove(g) } else { m.autoGenres.insert(g) }
             }
         }
-        items += [.separator, PopMenu.Item(title: "Right-click a track to change its genre")]
+        items += [.separator, PopMenu.Item(title: "Right-click a track to change its genre, or ⌘-click several first")]
         PopMenu.show(items, color: TJ.mint)
     }
 
