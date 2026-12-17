@@ -290,7 +290,7 @@ struct AutoButton: View {
             .buttonStyle(Segment(color: c, filled: on, narrow: true))
             .tip(vibe
                  ? "**Vibe: \(m.autoGenres.sorted().joined(separator: ", "))**. Auto plays only these genres.\n\nClick to change them, or the energy."
-                 : "**Vibe**: choose the genres Auto keeps to, and how the energy goes: steady, building, or up and down.\n\nWith no genre chosen, Auto follows the genre of what's playing and drifts only to related ones.")
+                 : "**Vibe**: choose the genres Auto keeps to, from submenus by family (House, Techno…), and how the energy goes: steady, building, or up and down.\n\nWith no genre chosen, Auto follows the genre of what's playing and drifts only to related ones.")
         }
         .fixedSize()
         .background(RoundedRectangle(cornerRadius: 6).fill(on ? c : c.opacity(0.04)))
@@ -745,21 +745,28 @@ struct ContentView: View {
             }
     }
 
-    /// The Auto button's arrow: the genres Auto keeps to (its vibe). Each click turns one on or off.
+    /// The Auto button's arrow: the energy arc, and the genres Auto keeps to (its vibe). The genres
+    /// are grouped by family (`GenreNames.groups`), each family a submenu; a click on a genre turns
+    /// it on or off and leaves the menu open, so several can be picked in a row.
     func vibeMenu() {
-        var counts: [String: Int] = [:]
-        for t in m.library.tracks { for g in GenreNames.split(t.genre) { counts[g, default: 0] += 1 } }
+        let m = m
         // The energy arc: one choice of three, at the top, then the genres.
         var items = [PopMenu.Item(title: "Energy"), .separator]
         items += AutoArc.allCases.map { arc in
             PopMenu.Item(title: arc.menuTitle, checked: m.autoArc == arc) { m.autoArc = arc }
         }
         items += [.separator, PopMenu.Item(title: "Vibe: the genres Auto plays"), .separator,
-                  PopMenu.Item(title: "Any genre", checked: m.autoGenres.isEmpty) { m.autoGenres = [] }, .separator]
-        items += counts.sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }.map { g, n in
-            PopMenu.Item(title: "\(g) (\(n))", checked: m.autoGenres.contains(g)) {
-                if m.autoGenres.contains(g) { m.autoGenres.remove(g) } else { m.autoGenres.insert(g) }
-            }
+                  PopMenu.Item(title: "Any genre", action: { m.autoGenres = [] }, isChecked: { m.autoGenres.isEmpty }),
+                  .separator]
+        items += GenreNames.families(of: m.library.tracks.map(\.genre)).map { family in
+            let names = Set(family.genres.map(\.name))
+            return PopMenu.Item(title: "\(family.name) (\(family.tracks))",
+                                submenu: family.genres.map { g in
+                                    PopMenu.Item(title: "\(g.name) (\(g.tracks))", action: {
+                                        if m.autoGenres.contains(g.name) { m.autoGenres.remove(g.name) } else { m.autoGenres.insert(g.name) }
+                                    }, stays: true, isChecked: { m.autoGenres.contains(g.name) })
+                                },
+                                isChecked: { !m.autoGenres.isDisjoint(with: names) })
         }
         items += [.separator, PopMenu.Item(title: "Right-click a track to change its genre, or ⌘-click several first")]
         PopMenu.show(items, color: TJ.mint)

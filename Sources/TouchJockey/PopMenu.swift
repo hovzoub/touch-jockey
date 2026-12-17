@@ -7,7 +7,8 @@ import SwiftUI
 ///
 /// It draws in borderless panels that never take focus, so the window behind stays key; the keyboard
 /// works through a local monitor: up and down move, right opens a submenu, left closes it, Return
-/// picks, Esc closes.
+/// picks, Esc closes. Picking an item closes the menu, unless the item `stays`: then the menu and
+/// its open submenus stay up and redraw, so several can be ticked in a row.
 enum PopMenu {
     struct Item {
         var title: String
@@ -16,10 +17,17 @@ enum PopMenu {
         var action: (() -> Void)? = nil
         /// Opens to the side on hover or click.
         var submenu: [Item]? = nil
+        /// Picking it runs the action and leaves the menu open, for ticking several in a row.
+        var stays = false
+        /// Read each time the menu draws, instead of `checked`, so a tick shows as soon as it's picked.
+        var isChecked: (() -> Bool)? = nil
         static let separator = Item(title: "-")
 
         var isSeparator: Bool { title == "-" && action == nil && submenu == nil }
         var isEnabled: Bool { action != nil || submenu != nil }
+        var isOn: Bool { isChecked?() ?? checked }
+        /// Whether it can show a checkmark, now or after a pick.
+        var canCheck: Bool { checked || isChecked != nil }
     }
 
     /// Opens at the pointer, replacing any menu already open.
@@ -123,6 +131,13 @@ final class PopMenuController {
             return
         }
         guard let action = item.action else { return }
+        if item.stays {
+            action()
+            // Every open level draws again, so checkmarks that depend on the change (a submenu's
+            // owner row, say) update too.
+            for l in levels { l.objectWillChange.send() }
+            return
+        }
         closeAll()
         // After the panels are gone, so a sheet the action opens comes up cleanly.
         DispatchQueue.main.async { action() }
@@ -230,7 +245,7 @@ struct PopMenuView: View {
     let ctl: PopMenuController
 
     var body: some View {
-        let checks = level.items.contains { $0.checked }
+        let checks = level.items.contains { $0.canCheck }
         VStack(alignment: .leading, spacing: 1) {
             ForEach(level.items.indices, id: \.self) { i in
                 let item = level.items[i]
@@ -257,7 +272,7 @@ struct PopMenuView: View {
         return HStack(spacing: 7) {
             if checks {
                 Image(systemName: "checkmark").font(.tj(10, weight: .heavy))
-                    .foregroundColor(level.color).opacity(item.checked ? 1 : 0)
+                    .foregroundColor(level.color).opacity(item.isOn ? 1 : 0)
                     .frame(width: 12)
             }
             Text(item.title)

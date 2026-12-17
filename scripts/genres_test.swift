@@ -44,12 +44,19 @@ check("Alternative Rock kept", norm("Alternative Rock") == "Alternative Rock")
 check("accents folded: Électronique", norm("Électronique, Dance") == "Electronic, Dance")
 check("typo electonica", norm("electonica") == "Electronica")
 check("YouTube category dropped", norm("People & Blogs") == nil)
-check("four genres keep R&B", norm("Dance, Club, Pop, RnB") == "Dance, Club, Pop, R&B")
+check("Club is Dance, RnB is R&B", norm("Dance, Club, Pop, RnB") == "Dance, Pop, R&B")
 check("ID3 number code dropped", norm("(13)") == nil)
 check("ID3 code before a name", norm("(7)Hip-Hop") == "Hip-Hop")
 check("placeholders dropped", norm("Other") == nil && norm("unknown") == nil && norm("  ") == nil)
-check("unknown lower case is title-cased", norm("organic downtempo") == "Organic Downtempo")
-check("unknown mixed case kept", norm("DnB Liquid VIP") == "DnB Liquid VIP")
+check("a name off the list maps to the listed genre it names", norm("organic downtempo") == "Downtempo")
+check("DnB Liquid VIP is Liquid Drum & Bass", norm("DnB Liquid VIP") == "Liquid Drum & Bass")
+check("Deep Techno is Raw Techno", norm("Deep Techno") == "Raw Techno")
+check("Country Rock is Rock (later word wins a tie)", norm("Country Rock") == "Rock")
+check("a name matching nothing is dropped: Fire Island", norm("Fire Island") == nil)
+check("a name matching nothing is dropped: Gay", norm("Gay") == nil)
+check("Électronique alone is Electronic", norm("Électronique") == "Electronic")
+check("every listed genre is its own canonical name", GenreNames.standard.allSatisfy { GenreNames.canonical($0) == $0 && GenreNames.isListed($0) })
+check("the list has no repeats", Set(GenreNames.standard).count == GenreNames.standard.count)
 check("vague: Electronic", GenreNames.isVague("Electronic"))
 check("vague: Dance & EDM", GenreNames.isVague(norm("Dance & EDM")))
 check("vague: none", GenreNames.isVague(nil))
@@ -57,6 +64,18 @@ check("not vague: Electronic, Techno", !GenreNames.isVague("Electronic, Techno")
 check("slash name stays whole in a list", norm(norm("Minimal / Deep Tech; House")) == "Minimal / Deep Tech, House")
 check("normalize is stable", norm(norm("Melodic House; techno")) == norm("Melodic House; techno"))
 check("override is normalized", { var x = GenreOverrides(); x.set("tech-house", for: "/t"); return x.genre(for: "/t") == "Tech House" }())
+
+print("Genre families (the Vibe menu)")
+do {
+    let f = GenreNames.families(of: ["Deep House, Tech House", "Deep House", "House", "Techno", nil, "Nu Disco", "Melodic Techno, Techno"])
+    check("families in the list's order, empty ones left out", f.map(\.name) == ["House", "Techno", "Disco & dance"])
+    check("a track with two genres of one family counts once", f.first?.tracks == 3)
+    check("genres most used first, then by name", f.first?.genres.map(\.name) == ["Deep House", "House", "Tech House"])
+    check("genre counts", f.first?.genres.map(\.tracks) == [2, 1, 1])
+    check("Techno family: 2 tracks, Techno before Melodic Techno", f[1].tracks == 2 && f[1].genres.map(\.name) == ["Techno", "Melodic Techno"])
+    check("off-list genres ignored", GenreNames.families(of: ["Fire Island", "Gay"]).isEmpty)
+    check("a repeated genre counts once per track", GenreNames.families(of: ["House, House"]).first?.genres.first?.tracks == 1)
+}
 
 print("TrackPicker genres")
 check("same genre in a list scores 1", TrackPicker.genreAffinity("Melodic House, Techno", "Techno") == 1)
@@ -68,11 +87,13 @@ try? FileManager.default.removeItem(at: tmp)
 let store = LibraryStore(overridesURL: tmp)
 if let first = store.tracks.first {
     let fileGenre = first.genre
-    store.setGenre("Test Genre", for: first.path)
-    check("tracks show the override", store.tracks.first?.genre == "Test Genre")
-    check("track(at:) shows the override", store.track(at: first.path)?.genre == "Test Genre")
-    check("override is saved", GenreOverrides.load(from: tmp).genre(for: first.path) == "Test Genre")
-    check("a new store reads it", LibraryStore(overridesURL: tmp).track(at: first.path)?.genre == "Test Genre")
+    // A listed genre that isn't the file's own, since only listed genres are kept.
+    let test = GenreNames.split(fileGenre).contains("Acid") ? "Jungle" : "Acid"
+    store.setGenre(test, for: first.path)
+    check("tracks show the override", store.tracks.first?.genre == test)
+    check("track(at:) shows the override", store.track(at: first.path)?.genre == test)
+    check("override is saved", GenreOverrides.load(from: tmp).genre(for: first.path) == test)
+    check("a new store reads it", LibraryStore(overridesURL: tmp).track(at: first.path)?.genre == test)
     store.setGenre(nil, for: first.path)
     check("clearing brings back the file's genre", store.track(at: first.path)?.genre == fileGenre)
 } else {
@@ -89,6 +110,68 @@ check("Electronic---Drum n Bass is Drum & Bass", GenreSuggestions.mapped("Electr
 check("Hip Hop---Boom Bap is Hip-Hop", GenreSuggestions.mapped("Hip Hop---Boom Bap") == "Hip-Hop")
 check("Funk / Soul---Disco is Soul", GenreSuggestions.mapped("Funk / Soul---Disco") == "Soul")
 check("Electronic---Tech Trance kept", GenreSuggestions.mapped("Electronic---Tech Trance") == "Tech Trance")
+check("a style off the list is Electronic", GenreSuggestions.mapped("Electronic---Leftfield") == "Electronic")
+
+print("GenreOverrides moving onto the list")
+do {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("tj-move-\(UUID().uuidString)", isDirectory: true)
+    try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let off = dir.appendingPathComponent("off.json"), listed = dir.appendingPathComponent("listed.json")
+    func backup(_ u: URL) -> URL { u.deletingPathExtension().appendingPathExtension("before-genre-list.json") }
+    try! Data(#"{"/x": "Fire Island, House"}"#.utf8).write(to: off)
+    check("an off-list name is dropped as it loads", GenreOverrides.load(from: off).genres == ["/x": "House"])
+    check("the file as it was is backed up", (try? String(contentsOf: backup(off))) == #"{"/x": "Fire Island, House"}"#)
+    try! Data(#"{"/y": "Deep House, Techno"}"#.utf8).write(to: listed)
+    check("listed genres load unchanged", GenreOverrides.load(from: listed).genres == ["/y": "Deep House, Techno"])
+    check("no backup when nothing changed", !FileManager.default.fileExists(atPath: backup(listed).path))
+}
+
+print("Real library (read only)")
+real: do {
+    let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        .appendingPathComponent("TouchJockey", isDirectory: true)
+    let cacheURL = support.appendingPathComponent("library-v2.json"), realOverrides = GenreOverrides.defaultURL
+    // A copy of the overrides, so loading it can't leave a backup next to the real file.
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("tj-real-\(UUID().uuidString)", isDirectory: true)
+    try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let overridesCopy = dir.appendingPathComponent("genre-overrides.json")
+    try? FileManager.default.copyItem(at: realOverrides, to: overridesCopy)
+    guard FileManager.default.fileExists(atPath: cacheURL.path) else { print("  skip: no library cache"); break real }
+
+    var raw: [String: Int] = [:]
+    if let data = try? Data(contentsOf: cacheURL), let list = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] {
+        for t in list { if let g = t["genre"] as? String { raw[g, default: 0] += 1 } }
+    }
+    if let data = try? Data(contentsOf: realOverrides), let map = try? JSONDecoder().decode([String: String].self, from: data) {
+        for g in map.values { raw[g, default: 0] += 1 }
+    }
+    print("  raw genre -> now (tracks)")
+    for (g, n) in raw.sorted(by: { $0.key.lowercased() < $1.key.lowercased() }) {
+        let now = GenreNames.normalize(g)
+        print("    \(g.debugDescription) -> \(now.map { $0.debugDescription } ?? "none") (\(n))")
+    }
+
+    let store = LibraryStore(overridesURL: overridesCopy, cacheURL: cacheURL)
+    let off = store.tracks.flatMap { GenreNames.split($0.genre) }.filter { !GenreNames.isListed($0) }
+    check("every genre the library shows is on the list (\(store.tracks.count) tracks)", off.isEmpty)
+    if !off.isEmpty { print("    off the list: \(Set(off).sorted())") }
+
+    // Set TJ_GENRES_BEFORE to a { path: shown genre } dump from the code before the list.
+    if let before = ProcessInfo.processInfo.environment["TJ_GENRES_BEFORE"],
+       let data = try? Data(contentsOf: URL(fileURLWithPath: before)),
+       let old = try? JSONDecoder().decode([String: String].self, from: data) {
+        var changed: [String: Int] = [:]
+        for t in store.tracks where (old[t.path] ?? "") != (t.genre ?? "") {
+            changed["\((old[t.path] ?? "").debugDescription) -> \((t.genre ?? "").debugDescription)", default: 0] += 1
+        }
+        print("  tracks whose shown genre changed: \(changed.values.reduce(0, +)) of \(store.tracks.count)")
+        for (c, n) in changed.sorted(by: { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }) { print("    \(c) (\(n))") }
+    } else {
+        print("  (set TJ_GENRES_BEFORE to compare with the genres shown before)")
+    }
+}
 
 print("LibraryStore with guessed genres")
 do {

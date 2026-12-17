@@ -71,7 +71,8 @@ public struct GenreSuggestions: Equatable {
         guard let parent = parts.first, !parent.isEmpty else { return nil }
         let style = parts.count > 1 ? parts[1] : ""
         if parent == "Electronic", !style.isEmpty {
-            return GenreNames.canonical(styleFixes[style] ?? style)
+            // A style the list doesn't have ("Leftfield") is just Electronic.
+            return GenreNames.canonical(styleFixes[style] ?? style) ?? GenreNames.canonical("Electronic")
         }
         if let fixed = otherFixes[label] { return GenreNames.canonical(fixed) }
         return GenreNames.canonical(parents[parent] ?? parent)

@@ -145,7 +145,7 @@ struct LibraryView: View {
 
                 **Key** is shown in Camelot notation (for example **8A**). Keys that sit next to each other on the Camelot wheel blend smoothly: **green** means the same key or a neighbour of the playing track, **gold** two steps away, **red** a likely clash.
 
-                **Genre** comes from the file's own tag, so it's often broad: "House" covers everything from melodic techno to tech house. Spellings are tidied ("deep-house" shows as **Deep House**), and a track can have up to four genres. To give several tracks one genre, **⌘-click** or **⇧-click** to select them, then **right-click** one. Genres in *italics* are guessed by Touch Jockey from the audio, for tracks whose tag is missing or vague; **right-click** a track to set your own.
+                **Genre** comes from the file's own tag, so it's often broad: "House" covers everything from melodic techno to tech house. Genres come from a fixed list, like tags, so one genre is always spelled one way: a file's "deep-house" shows as **Deep House**, and a name that isn't on the list shows as the listed genre it names, or none. A track can have up to four. To give several tracks one genre, **⌘-click** or **⇧-click** to select them, then **right-click** one. Genres in *italics* are guessed by Touch Jockey from the audio, for tracks whose tag is missing or vague; **right-click** a track to set your own.
 
                 **Crates** are your own lists of tracks, for a set or a mood. **Tags** are short labels such as **Warm-up**, **Peak** or **Vocal**. **Right-click** a track to edit it: its title, artist, album, genre, crates and tags. The **Crates** and **Tags** buttons show one crate or one tag.
 
