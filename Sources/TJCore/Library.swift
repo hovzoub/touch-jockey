@@ -34,6 +34,9 @@ public struct LibraryTrack: Codable, Identifiable, Hashable {
     /// True when `genre` was guessed from the audio (`GenreSuggestions`) because the file's tag is
     /// missing or vague and the user chose none. Never stored in the library cache.
     public var genreGuessed: Bool? = nil
+    /// Who remixed the track: the user's choice (`DetailOverrides`), or read from the title's
+    /// brackets (`Remixer`). The artist stays the original one. Never stored in the library cache.
+    public var remixer: String? = nil
 
     public var url: URL { URL(fileURLWithPath: path) }
 
@@ -66,6 +69,8 @@ public final class LibraryStore {
     /// NFC path → file size. The scan skips them, until a file of another size turns up there.
     public private(set) var removed: [String: Int] = [:]
     private let removedURL: URL
+    /// Remixers read from the titles (path → name), tidied across the library by `Remixer.names`.
+    private var remixers: [String: String] = [:]
 
     /// Every track, with the user's genre and detail overrides applied.
     public var tracks: [LibraryTrack] { stored.map(overridden) }
@@ -80,7 +85,16 @@ public final class LibraryStore {
             t.genre = guess
             t.genreGuessed = true
         }
-        return detailOverrides.apply(genreOverrides.apply(t))
+        t = detailOverrides.apply(genreOverrides.apply(t))
+        if detailOverrides.details(for: t.path)?.remixer == nil { t.remixer = remixers[t.path] }
+        return t
+    }
+
+    /// Reads the remixers from the titles the user sees again.
+    private func findRemixers() {
+        var titles: [String: String] = [:]
+        for t in stored { titles[t.path] = detailOverrides.details(for: t.path)?.title ?? t.title }
+        remixers = Remixer.names(titles)
     }
 
     private func normalized(_ t: LibraryTrack) -> LibraryTrack {
@@ -112,6 +126,7 @@ public final class LibraryStore {
             stored = cached
             byPath = Dictionary(cached.map { ($0.path, $0) }, uniquingKeysWith: { a, _ in a })
         }
+        findRemixers()
     }
 
     /// Walks `root` and returns the up-to-date track list. Tags are read only for new or changed files.
@@ -174,6 +189,7 @@ public final class LibraryStore {
         found.sort { ($0.artist.lowercased(), $0.album.lowercased(), $0.path) < ($1.artist.lowercased(), $1.album.lowercased(), $1.path) }
         stored = found
         byPath = Dictionary(found.map { ($0.path, $0) }, uniquingKeysWith: { a, _ in a })
+        findRemixers()
         save()
         return tracks
     }
@@ -230,6 +246,7 @@ public final class LibraryStore {
         t.bpm = known.bpm; t.bpmConfidence = known.bpmConfidence; t.key = known.key
         byPath[path] = t
         if let i = stored.firstIndex(where: { $0.path == path }) { stored[i] = t }
+        findRemixers()
         return overridden(t)
     }
 
@@ -291,14 +308,18 @@ public final class LibraryStore {
 
     public func track(at path: String) -> LibraryTrack? { byPath[path].map(overridden) }
 
+    /// The remixer read from the track's title, before the user's choice.
+    public func foundRemixer(at path: String) -> String? { remixers[path] }
+
     /// The track as its file's tags have it, without the user's overrides.
     public func fileTrack(at path: String) -> LibraryTrack? { byPath[path].map(normalized) }
 
-    /// Sets (or, with nil or blank fields, clears) the title, artist and album shown for a track,
+    /// Sets (or, with nil or blank fields, clears) the title, artist, album and remixer shown for a track,
     /// and saves the overrides file.
     public func setDetails(_ d: DetailOverrides.Details?, for path: String) {
         detailOverrides.set(d, for: path)
         detailOverrides.save(to: detailsURL)
+        findRemixers()
     }
 
     /// Sets (or, with nil or blank, clears) the genre shown for a track, and saves the overrides file.

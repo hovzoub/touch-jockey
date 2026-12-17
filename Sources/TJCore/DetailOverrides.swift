@@ -1,24 +1,27 @@
 import Foundation
 
-/// Titles, artists and albums the user typed for tracks, shown instead of the files' own tags
+/// Titles, artists, albums and remixers the user typed for tracks, shown instead of the files' own tags
 /// (an uploader's "Song DEEP HOUSE BLUES", say). The audio files are never changed, so this works
 /// for tracks that are only on the music server too. Genres have their own `GenreOverrides`.
 ///
-/// Stored as a `{ path: { title, artist, album } }` map in
+/// Stored as a `{ path: { title, artist, album, remixer } }` map in
 /// `~/Library/Application Support/TouchJockey/detail-overrides.json`.
 public struct DetailOverrides: Equatable {
     public struct Details: Codable, Equatable {
         public var title: String?
         public var artist: String?
         public var album: String?
+        /// Who remixed the track, over the one read from its title (`Remixer`).
+        public var remixer: String?
 
-        public init(title: String? = nil, artist: String? = nil, album: String? = nil) {
+        public init(title: String? = nil, artist: String? = nil, album: String? = nil, remixer: String? = nil) {
             self.title = Self.clean(title); self.artist = Self.clean(artist); self.album = Self.clean(album)
+            self.remixer = Self.clean(remixer)
         }
 
-        var isEmpty: Bool { title == nil && artist == nil && album == nil }
+        var isEmpty: Bool { title == nil && artist == nil && album == nil && remixer == nil }
 
-        /// Blank is no override. An album can be set to nothing on purpose, as "-".
+        /// Blank is no override. An album or remixer can be set to nothing on purpose, as "-".
         static func clean(_ s: String?) -> String? {
             let v = s?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             return v.isEmpty ? nil : v
@@ -35,17 +38,18 @@ public struct DetailOverrides: Equatable {
 
     /// Empty details remove the override, so the file's tags show again.
     public mutating func set(_ d: Details?, for path: String) {
-        let d = d.map { Details(title: $0.title, artist: $0.artist, album: $0.album) }
+        let d = d.map { Details(title: $0.title, artist: $0.artist, album: $0.album, remixer: $0.remixer) }
         details[path] = (d?.isEmpty ?? true) ? nil : d
     }
 
-    /// The track with its overridden details, if it has any. An album of "-" shows as none.
+    /// The track with its overridden details, if it has any. An album or remixer of "-" shows as none.
     public func apply(_ t: LibraryTrack) -> LibraryTrack {
         guard let d = details[t.path] else { return t }
         var t = t
         if let v = d.title { t.title = v }
         if let v = d.artist { t.artist = v }
         if let v = d.album { t.album = v == "-" ? "" : v }
+        if let v = d.remixer { t.remixer = v == "-" ? nil : v }
         return t
     }
 

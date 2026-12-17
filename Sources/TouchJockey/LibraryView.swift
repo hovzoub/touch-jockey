@@ -24,7 +24,7 @@ struct LibraryView: View {
     /// A track whose details are being edited.
     @State private var editing: SongDetailsTarget?
 
-    enum SortKey: String, CaseIterable { case title, artist, album, genre, bpm, key, fit, length, added }
+    enum SortKey: String, CaseIterable { case title, artist, remixer, album, genre, bpm, key, fit, length, added }
 
     // Column widths (the text columns share what's left).
     private let dotW: CGFloat = 16, bpmW: CGFloat = 62, keyW: CGFloat = 52, lenW: CGFloat = 66, addedW: CGFloat = 70, deckW: CGFloat = 44, loadW: CGFloat = 64
@@ -34,11 +34,11 @@ struct LibraryView: View {
     private var fitW: CGFloat { hints ? 58 : 0 }
     private let gap: CGFloat = 10
 
-    /// Title, artist, album, genre and tags split what's left after the fixed columns.
-    private var textWidths: (title: CGFloat, artist: CGFloat, album: CGFloat, genre: CGFloat, tags: CGFloat) {
-        let fixed = dotW + bpmW + keyW + fitW + lenW + addedW + deckW + loadW + gap * (hints ? 13 : 12) + 16
+    /// Title, artist, remixer, album, genre and tags split what's left after the fixed columns.
+    private var textWidths: (title: CGFloat, artist: CGFloat, remixer: CGFloat, album: CGFloat, genre: CGFloat, tags: CGFloat) {
+        let fixed = dotW + bpmW + keyW + fitW + lenW + addedW + deckW + loadW + gap * (hints ? 14 : 13) + 16
         let flex = max(250, tableWidth - fixed)
-        return (flex * 0.30, flex * 0.21, flex * 0.17, flex * 0.12, flex * 0.20)
+        return (flex * 0.26, flex * 0.17, flex * 0.14, flex * 0.13, flex * 0.12, flex * 0.18)
     }
 
     var body: some View {
@@ -73,7 +73,7 @@ struct LibraryView: View {
             InfoTip(hints ? Self.help : Self.helpWithoutHints)
             HStack(spacing: 6) {
                 Image(systemName: "magnifyingglass").foregroundColor(TJ.mute)
-                TextField("Search title, artist, genre or tag", text: $lib.query)
+                TextField("Search title, artist, remixer, genre or tag", text: $lib.query)
                     .textFieldStyle(.plain).focused($searchFocused)
                 if !lib.query.isEmpty {
                     Button { lib.query = "" } label: { Image(systemName: "xmark.circle.fill") }
@@ -82,7 +82,7 @@ struct LibraryView: View {
             }
             .padding(.horizontal, 8).frame(minWidth: 150, idealWidth: 300, maxWidth: 300, minHeight: 24, maxHeight: 24)
             .overlay(RoundedRectangle(cornerRadius: 6).stroke(searchFocused ? TJ.sky : Color.white.opacity(0.15), lineWidth: 1.5))
-            .tip("**Search** the library by title, artist, album, genre or tag.\n\nShortcut: **⌘F**")
+            .tip("**Search** the library by title, artist, remixer, album, genre or tag.\n\nShortcut: **⌘F**")
             // Recent / All / a crate as the app's own buttons: the selected one is filled.
             HStack(spacing: 6) {
                 Button("Recent (\(lib.recents.count))") { lib.source = .recent }
@@ -147,9 +147,9 @@ struct LibraryView: View {
 
                 **Genre** comes from the file's own tag, so it's often broad: "House" covers everything from melodic techno to tech house. Genres come from a fixed list, like tags, so one genre is always spelled one way: a file's "deep-house" shows as **Deep House**, and a name that isn't on the list shows as the listed genre it names, or none. A track can have up to four. To give several tracks one genre, **⌘-click** or **⇧-click** to select them, then **right-click** one. Genres in *italics* are guessed by Touch Jockey from the audio, for tracks whose tag is missing or vague; **right-click** a track to set your own.
 
-                **Crates** are your own lists of tracks, for a set or a mood. **Tags** are short labels such as **Warm-up**, **Peak** or **Vocal**. **Right-click** a track to edit it: its title, artist, album, genre, crates and tags. The **Crates** and **Tags** buttons show one crate or one tag.
+                **Crates** are your own lists of tracks, for a set or a mood. **Tags** are short labels such as **Warm-up**, **Peak** or **Vocal**. **Right-click** a track to edit it: its title, artist, remixer, album, genre, crates and tags. The **Crates** and **Tags** buttons show one crate or one tag.
 
-                **Recent** lists the tracks you loaded lately. **New** lists the tracks added to your music folder in the last \(LibraryModel.newDays) days, newest first; the **Added** column shows when. **Search** looks in titles, artists, albums, genres and tags. **⌘F** jumps to it.
+                **Recent** lists the tracks you loaded lately. **New** lists the tracks added to your music folder in the last \(LibraryModel.newDays) days, newest first; the **Added** column shows when. **Search** looks in titles, artists, remixers, albums, genres and tags. **⌘F** jumps to it.
 
                 **Folder**: change it, or rescan it, in **Settings** (**⌘,**).
                 """
@@ -183,6 +183,7 @@ struct LibraryView: View {
             Color.clear.frame(width: dotW, height: 1)
             sortHeader("Title", .title).frame(width: w.title, alignment: .leading)
             sortHeader("Artist", .artist).frame(width: w.artist, alignment: .leading)
+            sortHeader("Remixer", .remixer).frame(width: w.remixer, alignment: .leading)
             sortHeader("Album", .album).frame(width: w.album, alignment: .leading)
             sortHeader("Genre", .genre).frame(width: w.genre, alignment: .leading)
             Text("TAGS").font(.tj(10.5, weight: .bold)).tracking(1).lineLimit(1).fixedSize().foregroundColor(TJ.mute)
@@ -225,6 +226,8 @@ struct LibraryView: View {
             switch key {
             case .title: return a.title.localizedCaseInsensitiveCompare(b.title) == .orderedAscending
             case .artist: return a.artist.localizedCaseInsensitiveCompare(b.artist) == .orderedAscending
+            // Tracks without a remixer go last.
+            case .remixer: return (a.remixer ?? "\u{10FFFF}").localizedCaseInsensitiveCompare(b.remixer ?? "\u{10FFFF}") == .orderedAscending
             case .album: return a.album.localizedCaseInsensitiveCompare(b.album) == .orderedAscending
             case .genre: return (a.genre ?? "\u{10FFFF}").localizedCaseInsensitiveCompare(b.genre ?? "\u{10FFFF}") == .orderedAscending
             case .bpm: return (a.bpm ?? .infinity) < (b.bpm ?? .infinity)
@@ -310,7 +313,7 @@ struct LibraryView: View {
         }
     }
 
-    /// Fit dot, title, artist, album, genre, tags.
+    /// Fit dot, title, artist, remixer, album, genre, tags.
     @ViewBuilder private func textCells(_ t: LibraryTrack) -> some View {
         let w = textWidths
         Circle().fill(hints ? fitColor(fitRatio(t.bpm)) : .clear).frame(width: 8, height: 8).frame(width: dotW)
@@ -318,6 +321,8 @@ struct LibraryView: View {
             .frame(width: w.title, alignment: .leading)
         Text(t.artist.isEmpty ? "–" : t.artist).font(.tj(12)).foregroundColor(Color.white.opacity(0.8)).lineLimit(1)
             .frame(width: w.artist, alignment: .leading)
+        Text(t.remixer ?? "").font(.tj(12)).foregroundColor(Color.white.opacity(0.8)).lineLimit(1)
+            .frame(width: w.remixer, alignment: .leading)
         Text(t.album).font(.tj(12)).foregroundColor(TJ.mute).lineLimit(1)
             .frame(width: w.album, alignment: .leading)
         // A genre guessed from the audio (`GenreSuggestions`) is in italics.
