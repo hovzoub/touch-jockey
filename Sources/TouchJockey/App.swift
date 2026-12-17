@@ -856,9 +856,16 @@ struct ContentView: View {
                         .font(.tj(12)).foregroundColor(TJ.mute).monospacedDigit().lineLimit(1)
                 }
                 if let path = m.loadedPaths[i] {
-                    HStack(spacing: 4) {
-                        DeckTagButton(path: path, color: TJ.deck(i))
-                        DeckCrateButton(path: path, color: TJ.deck(i))
+                    if m.library.track(at: path) != nil {
+                        HStack(spacing: 4) {
+                            DeckTagButton(path: path, color: TJ.deck(i))
+                            DeckCrateButton(path: path, color: TJ.deck(i))
+                            DeckDeleteButton(path: path, color: TJ.deck(i))
+                        }
+                    } else if !d.loading {
+                        // Deleted while on the deck: it plays on from the audio the deck has.
+                        DeckChipLabel(icon: "trash", text: "Deleted", menu: false).font(.tj(11.5, weight: .semibold)).foregroundColor(TJ.rose)
+                            .tip("**Deleted**: this song is gone from the library, this Mac and the music server. The deck keeps playing it until you load another track here.")
                     }
                 }
                 Spacer(minLength: 150)   // room for the role label in the corner

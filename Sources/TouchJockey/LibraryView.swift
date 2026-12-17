@@ -61,7 +61,7 @@ struct LibraryView: View {
         // ⌘F jumps to the search field.
         .background(Button("") { searchFocused = true }.keyboardShortcut("f").opacity(0))
         .sheet(item: $prompt) { p in NamePromptView(prompt: p) }
-        .sheet(item: $editing) { t in SongDetailsView(target: t).environmentObject(lib) }
+        .sheet(item: $editing) { t in SongDetailsView(target: t).environmentObject(lib).environmentObject(m) }
         .sheet(item: $bulkGenre) { t in GenreBulkView(target: t).environmentObject(lib) }
     }
 
@@ -524,6 +524,60 @@ struct DeckTagButton: View {
     }
 }
 
+/// Deletes the track on a deck, for the song you don't want to hear again: from the library, this
+/// Mac and the music server, after a confirmation that lists exactly what goes. The deck keeps
+/// playing the audio it already has, so nothing cuts out; the card shows the track as deleted.
+struct DeckDeleteButton: View {
+    @EnvironmentObject var lib: LibraryModel
+    @EnvironmentObject var m: AppModel
+    let path: String
+    let color: Color
+    @State private var plan: LibraryModel.DeletePlan?
+    @State private var confirm = false
+    @State private var deleting = false
+    @State private var failure: String?
+
+    var body: some View {
+        Button {
+            failure = nil
+            plan = lib.deletePlan(path)
+            confirm = plan != nil
+        } label: {
+            DeckChipLabel(icon: "trash", text: deleting ? "Deleting…" : "Delete", menu: false)
+        }
+        .tjButton(TJ.rose, compact: true)
+        .disabled(deleting || !lib.canDelete(path))
+        .tip("**Delete** this song for good: from the library, this Mac and the music server, so it never comes up again. You'll see exactly what goes first.\n\nIt keeps playing until you load another track on this deck, so nothing cuts out.")
+        .confirmationDialog(title, isPresented: $confirm, titleVisibility: .visible) {
+            Button("Delete", role: .destructive, action: delete)
+        } message: {
+            Text(plan?.message ?? "")
+        }
+        .alert("Couldn't delete it", isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(failure ?? "")
+        }
+    }
+
+    private var title: String {
+        guard let t = lib.track(at: path) else { return "Delete this song?" }
+        let name = t.title, artist = t.artist
+        return artist.isEmpty ? "Delete “\(name)”?" : "Delete “\(name)” by \(artist)?"
+    }
+
+    private func delete() {
+        deleting = true
+        lib.deleteTrack(path) { result in
+            deleting = false
+            switch result {
+            case .success(let summary): m.status = summary
+            case .failure(let error): failure = error.localizedDescription
+            }
+        }
+    }
+}
+
 /// The crates the track on a deck is in, as a button on its card beside its tags: click to put
 /// it in a crate or take it out (it can be in several), or to make a new crate for it.
 struct DeckCrateButton: View {
@@ -558,15 +612,17 @@ struct DeckCrateButton: View {
 }
 
 /// The label of a deck card's Tag or Crate button: icon, names (or the button's name), and a menu arrow.
-private struct DeckChipLabel: View {
+struct DeckChipLabel: View {
     let icon: String
     let text: String
+    /// The little arrow that says the chip opens a menu.
+    var menu = true
 
     var body: some View {
         HStack(spacing: 3) {
             Image(systemName: icon).font(.tj(9, weight: .semibold))
             Text(text).lineLimit(1)
-            Image(systemName: "chevron.down").font(.tj(7.5, weight: .bold))
+            if menu { Image(systemName: "chevron.down").font(.tj(7.5, weight: .bold)) }
         }
         .frame(maxWidth: 150, alignment: .leading)
     }

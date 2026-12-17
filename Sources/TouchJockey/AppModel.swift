@@ -370,6 +370,7 @@ final class AppModel: ObservableObject {
     /// Keeps the tracks on the decks, and the ones being loaded, in the audio cache.
     private func pinTracks() {
         library.pinned = Set((loadedPaths + loadingPaths).compactMap { $0 })
+        library.loading = Set(loadingPaths.compactMap { $0 })
     }
 
     /// Fetches a few tracks that blend with the outgoing one, in the background, so Cue a match,

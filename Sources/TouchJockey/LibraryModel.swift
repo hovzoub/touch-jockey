@@ -35,6 +35,8 @@ final class LibraryModel: ObservableObject {
     @Published private(set) var mirrorBytes = 0
     /// Tracks the audio cache must keep: on a deck, or being loaded. Set by `AppModel`.
     var pinned: Set<String> = []
+    /// Tracks being loaded onto a deck now (a subset of `pinned`): they can't be deleted until loaded. Set by `AppModel`.
+    var loading: Set<String> = []
     /// Remote-only tracks fetched just to be analysed, from the fetch until their audio is dropped
     /// again. The cap ignores them: they're about to go, so they mustn't push real cache out, and
     /// they mustn't be deleted before the analysis has read them. Main thread only.
@@ -446,6 +448,29 @@ final class LibraryModel: ObservableObject {
         var tags: [String]
         var hasAnalysis: Bool
         var hasEdits: Bool
+        /// On a deck: it keeps playing from the audio the deck already has.
+        var onDeck: Bool
+
+        /// Exactly what goes, file by file, so nothing is a surprise.
+        var message: String {
+            var lines: [String] = []
+            if let server = serverFile {
+                lines.append("Deletes the file on \(host ?? "the music server") for good (it can't be put back):\n\(server)")
+                if let local = localFile { lines.append("Deletes its copy on this Mac:\n\(local)") }
+                lines.append("If Lidarr manages it, Lidarr stops monitoring its album, so it isn't downloaded again.")
+            } else if let local = localFile {
+                lines.append("Moves the file to the Trash (it's the only copy):\n\(local)")
+            }
+            var also: [String] = []
+            if !crates.isEmpty { also.append("crates: \(crates.joined(separator: ", "))") }
+            if !tags.isEmpty { also.append("tags: \(tags.joined(separator: ", "))") }
+            if hasAnalysis { also.append("its beat analysis") }
+            if hasEdits { also.append("your edited details") }
+            also.append("recently played")
+            lines.append("Also removes it from Touch Jockey's \(also.joined(separator: "; ")).")
+            if onDeck { lines.append("It's on a deck: it keeps playing until you load another track there.") }
+            return lines.joined(separator: "\n\n")
+        }
     }
 
     func deletePlan(_ path: String) -> DeletePlan? {
@@ -458,29 +483,42 @@ final class LibraryModel: ObservableObject {
                           localFile: isLocal(t) ? path : nil, localIsOnlyCopy: !onServer,
                           crates: crates.crates.filter { $0.paths.contains(path) }.map(\.name),
                           tags: crates.tags(of: path),
-                          hasAnalysis: AnalysisCache.has(t.url, stamp: t.stamp), hasEdits: edited)
+                          hasAnalysis: AnalysisCache.has(t.url, stamp: t.stamp), hasEdits: edited,
+                          onDeck: pinned.contains(path))
     }
 
-    /// Whether a track can be deleted now: not on a deck, being loaded or downloading.
+    /// Whether a track can be deleted now: not being loaded onto a deck or downloading. A track
+    /// already on a deck can: the deck holds the file open, so it plays on after the file is gone.
     func canDelete(_ path: String) -> Bool {
         fetchLock.lock(); let busy = inFlight[path] != nil; fetchLock.unlock()
-        return !pinned.contains(path) && !busy
+        return !loading.contains(path) && !busy
     }
 
-    /// Deletes a track for good: from the music server (when it's there), its copy on this Mac (the
-    /// only copy goes to the Trash), its analysis, crates, tags, edited details and recents. When
-    /// the server can't delete it, nothing is changed and `done` gets the error. Calls `done` on main.
-    func deleteTrack(_ path: String, done: @escaping (Error?) -> Void) {
-        guard let t = track(at: path) else { done(FetchError.notInLibrary); return }
-        guard canDelete(path) else { done(DeleteError.inUse); return }
+    /// Deletes a track for good: from the music server (when it's there, telling Lidarr first so
+    /// it doesn't download it again), its copy on this Mac (the only copy goes to the Trash), its
+    /// analysis, crates, tags, edited details and recents. When the server or Lidarr can't do its
+    /// part, the library is left as it was and `done` gets the error. On success `done` gets a
+    /// line saying what was done. Calls `done` on main.
+    func deleteTrack(_ path: String, done: @escaping (Result<String, Error>) -> Void) {
+        guard let t = track(at: path) else { done(.failure(FetchError.notInLibrary)); return }
+        guard canDelete(path) else { done(.failure(DeleteError.inUse)); return }
         let remote = remote
         let rel = remote?.relativePath(of: path)
         let onServer = t.onRemote == true && rel != nil
+        let name = t.title.isEmpty ? t.url.deletingPathExtension().lastPathComponent : "“\(t.title)”"
         DispatchQueue.global(qos: .userInitiated).async {
             do {
+                var summary = "Deleted \(name)"
                 if onServer, let remote, let rel {
                     guard self.online != false else { throw DeleteError.offline(remote.host) }
+                    let lidarr = try remote.forgetInLidarr(rel)
                     try remote.delete(rel)
+                    summary += " from \(remote.host)"
+                    if case .unmonitored(let album) = lidarr {
+                        summary += album.isEmpty ? "; Lidarr no longer monitors its album" : "; Lidarr no longer monitors “\(album)”"
+                    }
+                } else {
+                    summary += " (moved to the Trash)"
                 }
                 let fm = FileManager.default
                 if fm.fileExists(atPath: path) {
@@ -502,11 +540,11 @@ final class LibraryModel: ObservableObject {
                     }
                     self.editCrates { $0.forget(path) }
                     self.enforceCap()
-                    done(nil)
+                    done(.success(summary + "."))
                 }
             } catch {
                 NSLog("Touch Jockey: couldn't delete %@: %@", path, error.localizedDescription)
-                DispatchQueue.main.async { done(error) }
+                DispatchQueue.main.async { done(.failure(error)) }
             }
         }
     }
@@ -515,7 +553,7 @@ final class LibraryModel: ObservableObject {
         case inUse, offline(String)
         var errorDescription: String? {
             switch self {
-            case .inUse: return "it's on a deck or downloading. Eject it first."
+            case .inUse: return "it's loading onto a deck or downloading. Try again in a moment."
             case .offline(let host): return "\(host) isn't answering, so its file can't be deleted. Try again when it's back."
             }
         }

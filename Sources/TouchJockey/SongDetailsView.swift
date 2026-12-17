@@ -14,6 +14,7 @@ struct SongDetailsTarget: Identifiable {
 struct SongDetailsView: View {
     let target: SongDetailsTarget
     @EnvironmentObject var lib: LibraryModel
+    @EnvironmentObject var m: AppModel
     @Environment(\.dismiss) private var dismiss
     @State private var title = ""
     @State private var artist = ""
@@ -124,7 +125,7 @@ struct SongDetailsView: View {
                 .disabled(deleting || !lib.canDelete(target.path))
                 .tip(lib.canDelete(target.path)
                      ? "**Delete song** for good: from the music server too, not just this library. You'll be asked first."
-                     : "It's on a deck. Eject it to delete it.")
+                     : "It's loading onto a deck or downloading. Try again in a moment.")
                 .confirmationDialog(deleteTitle, isPresented: $confirmDelete, titleVisibility: .visible) {
                     Button("Delete", role: .destructive, action: delete)
                 } message: {
@@ -215,34 +216,16 @@ struct SongDetailsView: View {
 
     private var deleteTitle: String { "Delete \(shownName)?" }
 
-    /// Exactly what goes, file by file, so nothing is a surprise.
-    private var deleteMessage: String {
-        guard let p = deletePlan else { return "" }
-        var lines: [String] = []
-        if let server = p.serverFile {
-            lines.append("Deletes the file on \(p.host ?? "the music server") for good (it can't be put back):\n\(server)")
-            if let local = p.localFile { lines.append("Deletes its copy on this Mac:\n\(local)") }
-        } else if let local = p.localFile {
-            lines.append("Moves the file to the Trash (it's the only copy):\n\(local)")
-        }
-        var also: [String] = []
-        if !p.crates.isEmpty { also.append("crates: \(p.crates.joined(separator: ", "))") }
-        if !p.tags.isEmpty { also.append("tags: \(p.tags.joined(separator: ", "))") }
-        if p.hasAnalysis { also.append("its beat analysis") }
-        if p.hasEdits { also.append("your edited details") }
-        also.append("recently played")
-        lines.append("Also removes it from Touch Jockey's \(also.joined(separator: "; ")).")
-        if p.serverFile != nil {
-            lines.append("If Lidarr still monitors its album, it may download it again: unmonitor it there.")
-        }
-        return lines.joined(separator: "\n\n")
-    }
+    private var deleteMessage: String { deletePlan?.message ?? "" }
 
     private func delete() {
         deleting = true
-        lib.deleteTrack(target.path) { error in
+        lib.deleteTrack(target.path) { result in
             deleting = false
-            if let error { deleteError = error.localizedDescription } else { dismiss() }
+            switch result {
+            case .success(let summary): m.status = summary; dismiss()
+            case .failure(let error): deleteError = error.localizedDescription
+            }
         }
     }
 
