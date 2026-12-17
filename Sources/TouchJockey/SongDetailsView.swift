@@ -18,7 +18,11 @@ struct SongDetailsView: View {
     @State private var title = ""
     @State private var artist = ""
     @State private var album = ""
-    @State private var genre = ""
+    @State private var genres: [String] = []
+    /// The library's genres, most used first, for the genre picker.
+    @State private var commonGenres: [String] = []
+    /// The picker waits for `load`, so it opens on the family of the track's genre.
+    @State private var loaded = false
     @State private var file: LibraryTrack?
     /// The genre guessed from the audio, when that's what the library shows: kept as it is, it
     /// stays a guess rather than becoming the user's own.
@@ -38,7 +42,7 @@ struct SongDetailsView: View {
     @State private var deleting = false
     @State private var deleteError: String?
 
-    enum Field { case title, artist, album, genre, crate, tag }
+    enum Field { case title, artist, album, crate, tag }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -49,6 +53,8 @@ struct SongDetailsView: View {
 
                     The audio file isn't changed, so it works for tracks that are only on the music server too. Other apps still see the file's own tags.
 
+                    **Genres** come from a fixed list, up to \(GenreNames.maxGenres): click one to add it or take it off, or type in **Find a genre** and press Return. With none picked, the file's own genre shows.
+
                     Empty the album for none. An emptied title or artist goes back to the file's. **Use the file's tags** puts all four back.
                     """)
             }
@@ -56,7 +62,13 @@ struct SongDetailsView: View {
                 field("Title", $title, file?.title, .title)
                 field("Artist", $artist, file?.artist, .artist)
                 field("Album", $album, (file?.album).flatMap { $0.isEmpty ? nil : $0 } ?? "No album", .album)
-                field("Genre", $genre, guessedGenre ?? file?.genre ?? "No genre", .genre)
+            }
+            HStack(alignment: .top, spacing: 10) {
+                Text("Genres").font(.tj(12, weight: .semibold)).foregroundColor(TJ.mute).frame(width: 52, alignment: .leading)
+                    .padding(.top, 5)
+                if loaded {
+                    GenrePicker(selection: $genres, common: commonGenres, emptyText: noGenreText)
+                }
             }
             Text((target.path as NSString).lastPathComponent)
                 .font(.tj(10.5)).foregroundColor(TJ.mute).lineLimit(1).truncationMode(.middle)
@@ -172,11 +184,19 @@ struct SongDetailsView: View {
         title = shown?.title ?? ""
         artist = shown?.artist ?? ""
         album = shown?.album ?? ""
-        genre = shown?.genre ?? ""
+        genres = GenreNames.split(shown?.genre)
+        commonGenres = GenrePicker.common(in: lib.tracks)
         guessedGenre = shown?.genreGuessed == true ? shown?.genre : nil
         inCrates = Set(lib.crates.crates.filter { lib.crates.contains($0.id, target.path) }.map(\.id))
         tags = Set(lib.crates.tags(of: target.path))
         focused = .title
+        loaded = true
+    }
+
+    /// With no genre picked, the file's own genre shows (or the guess from the audio).
+    private var noGenreText: String {
+        guard let g = file?.genre ?? guessedGenre else { return "No genre" }
+        return "None picked: shows \(g)"
     }
 
     private var shownName: String {
@@ -219,7 +239,7 @@ struct SongDetailsView: View {
     }
 
     private func useFileTags() {
-        title = file?.title ?? ""; artist = file?.artist ?? ""; album = file?.album ?? ""; genre = file?.genre ?? ""
+        title = file?.title ?? ""; artist = file?.artist ?? ""; album = file?.album ?? ""; genres = GenreNames.split(file?.genre)
     }
 
     private func save() {
@@ -231,8 +251,9 @@ struct SongDetailsView: View {
         let noAlbum = album.trimmingCharacters(in: .whitespaces).isEmpty && !(file?.album ?? "").isEmpty
         let d = DetailOverrides.Details(title: override(title, file?.title), artist: override(artist, file?.artist),
                                         album: noAlbum ? "-" : override(album, file?.album))
-        let keepsGuess = guessedGenre != nil && genre.trimmingCharacters(in: .whitespaces) == guessedGenre
-        lib.setDetails(path: target.path, details: d, genre: keepsGuess ? nil : override(genre, file?.genre))
+        let picked = genres.joined(separator: ", ")
+        let keepsGuess = guessedGenre != nil && picked == guessedGenre
+        lib.setDetails(path: target.path, details: d, genre: keepsGuess ? nil : override(picked, file?.genre))
 
         let path = target.path, wantCrates = inCrates, makeCrates = newCrates, wantTags = tags
         lib.editCrates { c in
