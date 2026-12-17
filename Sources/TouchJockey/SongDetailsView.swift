@@ -18,6 +18,9 @@ struct SongDetailsView: View {
     @State private var title = ""
     @State private var artist = ""
     @State private var album = ""
+    @State private var remixer = ""
+    /// The remixer read from the title, when the user hasn't chosen one.
+    @State private var foundRemixer: String?
     @State private var genres: [String] = []
     /// The library's genres, most used first, for the genre picker.
     @State private var commonGenres: [String] = []
@@ -42,29 +45,32 @@ struct SongDetailsView: View {
     @State private var deleting = false
     @State private var deleteError: String?
 
-    enum Field { case title, artist, album, crate, tag }
+    enum Field { case title, artist, album, remixer, crate, tag }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 8) {
                 Cap(text: "Song details")
                 InfoTip("""
-                    **Song details** change what the library shows for this track: its **title**, **artist**, **album** and **genre**, and which **crates** and **tags** it has.
+                    **Song details** change what the library shows for this track: its **title**, **artist**, **album**, **remixer** and **genre**, and which **crates** and **tags** it has.
 
                     The audio file isn't changed, so it works for tracks that are only on the music server too. Other apps still see the file's own tags.
 
+                    The **remixer** is read from the title's brackets: "One By One (Stephen Jusko & DJ Blacklow Remix)" is a remix by Stephen Jusko & DJ Blacklow. Type another to correct it.
+
                     **Genres** come from a fixed list, up to \(GenreNames.maxGenres): click one to add it or take it off, or type in **Find a genre** and press Return. With none picked, the file's own genre shows.
 
-                    Empty the album for none. An emptied title or artist goes back to the file's. **Use the file's tags** puts all four back.
+                    Empty the album or remixer for none. An emptied title or artist goes back to the file's. **Use the file's tags** puts them all back.
                     """)
             }
             Group {
                 field("Title", $title, file?.title, .title)
                 field("Artist", $artist, file?.artist, .artist)
                 field("Album", $album, (file?.album).flatMap { $0.isEmpty ? nil : $0 } ?? "No album", .album)
+                field("Remixer", $remixer, foundRemixer ?? "No remixer", .remixer)
             }
             HStack(alignment: .top, spacing: 10) {
-                Text("Genres").font(.tj(12, weight: .semibold)).foregroundColor(TJ.mute).frame(width: 52, alignment: .leading)
+                Text("Genres").font(.tj(12, weight: .semibold)).foregroundColor(TJ.mute).frame(width: 60, alignment: .leading)
                     .padding(.top, 5)
                 if loaded {
                     GenrePicker(selection: $genres, common: commonGenres, emptyText: noGenreText)
@@ -140,7 +146,7 @@ struct SongDetailsView: View {
 
     private func field(_ label: String, _ text: Binding<String>, _ placeholder: String?, _ f: Field) -> some View {
         HStack(spacing: 10) {
-            Text(label).font(.tj(12, weight: .semibold)).foregroundColor(TJ.mute).frame(width: 52, alignment: .leading)
+            Text(label).font(.tj(12, weight: .semibold)).foregroundColor(TJ.mute).frame(width: 60, alignment: .leading)
             TextField(placeholder ?? "", text: text)
                 .textFieldStyle(.plain).font(.tj(13)).focused($focused, equals: f)
                 .padding(.horizontal, 8).frame(height: 26)
@@ -151,7 +157,7 @@ struct SongDetailsView: View {
 
     private func section<Content: View>(_ label: String, @ViewBuilder _ content: () -> Content) -> some View {
         HStack(alignment: .top, spacing: 10) {
-            Text(label).font(.tj(12, weight: .semibold)).foregroundColor(TJ.mute).frame(width: 52, alignment: .leading)
+            Text(label).font(.tj(12, weight: .semibold)).foregroundColor(TJ.mute).frame(width: 60, alignment: .leading)
                 .padding(.top, 5)
             FlowLayout(spacing: 6) { content() }
         }
@@ -184,6 +190,8 @@ struct SongDetailsView: View {
         title = shown?.title ?? ""
         artist = shown?.artist ?? ""
         album = shown?.album ?? ""
+        foundRemixer = lib.foundRemixer(at: target.path)
+        remixer = shown?.remixer ?? ""
         genres = GenreNames.split(shown?.genre)
         commonGenres = GenrePicker.common(in: lib.tracks)
         guessedGenre = shown?.genreGuessed == true ? shown?.genre : nil
@@ -240,6 +248,7 @@ struct SongDetailsView: View {
 
     private func useFileTags() {
         title = file?.title ?? ""; artist = file?.artist ?? ""; album = file?.album ?? ""; genres = GenreNames.split(file?.genre)
+        remixer = foundRemixer ?? ""
     }
 
     private func save() {
@@ -249,8 +258,11 @@ struct SongDetailsView: View {
         }
         // An emptied album means none (stored as "-"); an emptied title or artist goes back to the file's.
         let noAlbum = album.trimmingCharacters(in: .whitespaces).isEmpty && !(file?.album ?? "").isEmpty
+        // Likewise an emptied remixer, when the title names one; the one read from the title isn't stored.
+        let noRemixer = remixer.trimmingCharacters(in: .whitespaces).isEmpty && foundRemixer != nil
         let d = DetailOverrides.Details(title: override(title, file?.title), artist: override(artist, file?.artist),
-                                        album: noAlbum ? "-" : override(album, file?.album))
+                                        album: noAlbum ? "-" : override(album, file?.album),
+                                        remixer: noRemixer ? "-" : override(remixer, foundRemixer))
         let picked = genres.joined(separator: ", ")
         let keepsGuess = guessedGenre != nil && picked == guessedGenre
         lib.setDetails(path: target.path, details: d, genre: keepsGuess ? nil : override(picked, file?.genre))

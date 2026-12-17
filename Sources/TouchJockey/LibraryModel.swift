@@ -400,7 +400,10 @@ final class LibraryModel: ObservableObject {
     /// The track as its file's tags have it, before the user's overrides.
     func fileTrack(at path: String) -> LibraryTrack? { storeQueue.sync { store.fileTrack(at: path) } }
 
-    /// Shows this title, artist, album and genre for a track instead of its file's tags. A blank
+    /// The remixer read from the track's title, before the user's choice.
+    func foundRemixer(at path: String) -> String? { storeQueue.sync { store.foundRemixer(at: path) } }
+
+    /// Shows this title, artist, album, remixer and genre for a track instead of its file's tags. A blank
     /// field shows the file's own again; the file isn't changed.
     func setDetails(path: String, details: DetailOverrides.Details?, genre: String?) {
         storeQueue.async {
@@ -564,7 +567,7 @@ final class LibraryModel: ObservableObject {
         let words = query.lowercased().split(separator: " ").map(String.init)
         guard !words.isEmpty else { return base }
         return base.filter { t in
-            let hay = "\(t.title) \(t.artist) \(t.album) \(t.genre ?? "") \(crates.tags(of: t.path).joined(separator: " "))".lowercased()
+            let hay = "\(t.title) \(t.artist) \(t.remixer ?? "") \(t.album) \(t.genre ?? "") \(crates.tags(of: t.path).joined(separator: " "))".lowercased()
             return words.allSatisfy { hay.contains($0) }
         }
     }
