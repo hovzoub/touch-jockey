@@ -172,6 +172,25 @@ public enum GenreNames {
         return genre.components(separatedBy: ", ").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
     }
 
+    /// The families (`groups`) the given tracks' genres fall in, in the list's order, each with the
+    /// number of tracks in it (a track with two of its genres counts once) and its genres those
+    /// tracks have, most used first. Families no track is in are left out, and so are genres off the list.
+    /// `trackGenres` is one genre string per track, as `normalize` wrote it.
+    public static func families(of trackGenres: [String?]) -> [(name: String, tracks: Int, genres: [(name: String, tracks: Int)])] {
+        var perGenre: [String: Int] = [:], perFamily: [String: Int] = [:]
+        for g in trackGenres {
+            let listed = split(g).filter(isListed)
+            for name in Set(listed) { perGenre[name, default: 0] += 1 }
+            for f in Set(listed.compactMap(family(of:))) { perFamily[f, default: 0] += 1 }
+        }
+        return groups.compactMap { group in
+            guard let n = perFamily[group.name] else { return nil }
+            let genres = group.genres.compactMap { g in perGenre[g].map { (name: g, tracks: $0) } }
+                .sorted { $0.tracks != $1.tracks ? $0.tracks > $1.tracks : $0.name < $1.name }
+            return (name: group.name, tracks: n, genres: genres)
+        }
+    }
+
     /// Whether a track's genres say little about how it sounds: none at all, or only broad ones
     /// such as "Electronic" or "Dance & EDM".
     public static func isVague(_ genre: String?) -> Bool {

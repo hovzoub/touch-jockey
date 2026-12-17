@@ -65,6 +65,18 @@ check("slash name stays whole in a list", norm(norm("Minimal / Deep Tech; House"
 check("normalize is stable", norm(norm("Melodic House; techno")) == norm("Melodic House; techno"))
 check("override is normalized", { var x = GenreOverrides(); x.set("tech-house", for: "/t"); return x.genre(for: "/t") == "Tech House" }())
 
+print("Genre families (the Vibe menu)")
+do {
+    let f = GenreNames.families(of: ["Deep House, Tech House", "Deep House", "House", "Techno", nil, "Nu Disco", "Melodic Techno, Techno"])
+    check("families in the list's order, empty ones left out", f.map(\.name) == ["House", "Techno", "Disco & dance"])
+    check("a track with two genres of one family counts once", f.first?.tracks == 3)
+    check("genres most used first, then by name", f.first?.genres.map(\.name) == ["Deep House", "House", "Tech House"])
+    check("genre counts", f.first?.genres.map(\.tracks) == [2, 1, 1])
+    check("Techno family: 2 tracks, Techno before Melodic Techno", f[1].tracks == 2 && f[1].genres.map(\.name) == ["Techno", "Melodic Techno"])
+    check("off-list genres ignored", GenreNames.families(of: ["Fire Island", "Gay"]).isEmpty)
+    check("a repeated genre counts once per track", GenreNames.families(of: ["House, House"]).first?.genres.first?.tracks == 1)
+}
+
 print("TrackPicker genres")
 check("same genre in a list scores 1", TrackPicker.genreAffinity("Melodic House, Techno", "Techno") == 1)
 check("single genres unchanged", TrackPicker.genreAffinity("Deep House", "Tech House") == 0.85)
