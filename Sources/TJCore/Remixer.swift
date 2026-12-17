@@ -57,6 +57,38 @@ public enum Remixer {
         return found.mapValues { tidy[$0] ?? $0 }
     }
 
+    /// The artist, title and remixer to show when the artist tag names the remixer, as uploads
+    /// often do: "The Beatles - Eleanor Rigby (Marc Stout Remix)" by Marc Stout is The Beatles'
+    /// "Eleanor Rigby", remixed by Marc Stout. An uploader's account named after the artist
+    /// ("VandeluxMusicRemixes" for "Vandelux - …") gives way to the title's artist the same way.
+    /// Without an artist in the title the remixer isn't shown twice: the artist column has them.
+    public static func untangle(artist: String, title: String, remixer: String) -> (artist: String, title: String, remixer: String?) {
+        let same = compact(artist) == compact(remixer)
+            || TrackNames.artists(artist).contains(compact(remixer))
+        let prefix = artistPrefix(title)
+        if let (a, rest) = prefix {
+            let key = compact(a)
+            let uploader = key.count >= 4 && compact(artist) != key && compact(artist).contains(key)
+            if same || uploader { return (a, rest, remixer) }
+        }
+        return (artist, title, same ? nil : remixer)
+    }
+
+    /// "Artist - Title": the part before the first " - " outside brackets, when there is one and
+    /// it has no brackets itself ("In The Dark - Extended Mix" has one, but the artist is never the remixer there).
+    static func artistPrefix(_ title: String) -> (String, String)? {
+        guard let r = title.range(of: " - ") ?? title.range(of: " – ") else { return nil }
+        let a = title[..<r.lowerBound].trimmingCharacters(in: .whitespaces)
+        let rest = title[r.upperBound...].trimmingCharacters(in: .whitespaces)
+        guard !a.isEmpty, !rest.isEmpty, !a.contains("("), !a.contains("[") else { return nil }
+        return (a, rest)
+    }
+
+    /// Lowercased letters and digits only: "Marc Stout" and "MARC-STOUT" are the same name.
+    static func compact(_ s: String) -> String {
+        String(s.lowercased().unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) }.map(Character.init))
+    }
+
     /// The text inside each "(…)" and "[…]", in order.
     static func brackets(_ title: String) -> [String] {
         var out: [String] = [], depth = 0, current = ""
@@ -125,5 +157,17 @@ public enum Remixer {
     /// Lowercased, without surrounding punctuation.
     static func bare(_ word: String) -> String {
         word.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: ",.:;!?\"“”"))
+    }
+}
+
+/// Splitting a credit into names.
+enum TrackNames {
+    /// "Lana Del Rey x Marc Stout" → the compacted names of both.
+    static func artists(_ artist: String) -> Set<String> {
+        var s = " " + artist.lowercased() + " "
+        for sep in [" feat. ", " feat ", " ft. ", " ft ", " featuring ", " vs. ", " vs ", " x ", ", ", "; ", " with ", " & ", " and "] {
+            s = s.replacingOccurrences(of: sep, with: "|")
+        }
+        return Set(s.split(separator: "|").map { Remixer.compact(String($0)) }.filter { !$0.isEmpty })
     }
 }

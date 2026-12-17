@@ -50,6 +50,25 @@ check("a longer name is a known remixer's", names["/a"], "Stephen Jusko & DJ Bla
 check("unless it goes on with another remixer", names["/d"], "Maurizio Gubellini & Delayers")
 check("an only name stays", names["/e"], "Tale Of Us")
 
+print("Artist and remixer the same")
+func untangle(_ artist: String, _ title: String) -> String {
+    let u = Remixer.untangle(artist: artist, title: title, remixer: Remixer.candidate(in: title) ?? "")
+    return "\(u.artist) | \(u.title) | \(u.remixer ?? "-")"
+}
+check("the title's artist", untangle("Marc Stout", "The Beatles - Eleanor Rigby (Marc Stout Remix)"),
+      "The Beatles | Eleanor Rigby (Marc Stout Remix) | Marc Stout")
+check("several artists in the title", untangle("Bassjackers", "Dimitri Vegas, Steve Aoki - White Lotus Theme (Aloha) (Bassjackers Remix)"),
+      "Dimitri Vegas, Steve Aoki | White Lotus Theme (Aloha) (Bassjackers Remix) | Bassjackers")
+check("an uploader named after the artist", untangle("VandeluxMusicRemixes", "Vandelux - Piper No (White Lotus Remix)"),
+      "Vandelux | Piper No (White Lotus Remix) | White Lotus")
+check("no artist in the title: not shown twice", untangle("Felix Desero", "White Lotus Theme (Felix Desero Remix)"),
+      "Felix Desero | White Lotus Theme (Felix Desero Remix) | -")
+check("a different artist stays", untangle("Cher", "One By One (Stephen Jusko & DJ Blacklow Remix)"),
+      "Cher | One By One (Stephen Jusko & DJ Blacklow Remix) | Stephen Jusko & DJ Blacklow")
+check("a dash in a different artist's title stays", untangle("Purple Disco Machine", "In the Dark - Live (Kungs Remix)"),
+      "Purple Disco Machine | In the Dark - Live (Kungs Remix) | Kungs")
+check("a self-remix shows once", untangle("Massano", "Drown (Massano remix)"), "Massano | Drown (Massano remix) | -")
+
 print("The user's own")
 var d = DetailOverrides()
 // The memberwise init is internal to TJCore: decode one instead.

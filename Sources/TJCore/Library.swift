@@ -86,7 +86,14 @@ public final class LibraryStore {
             t.genreGuessed = true
         }
         t = detailOverrides.apply(genreOverrides.apply(t))
-        if detailOverrides.details(for: t.path)?.remixer == nil { t.remixer = remixers[t.path] }
+        let d = detailOverrides.details(for: t.path)
+        if d?.remixer == nil, let r = remixers[t.path] {
+            t.remixer = r
+            // The artist tag is often the uploader, who is the remixer: take the artist from the title.
+            // Typed details count too: the earlier tidy-ups kept the uploader as the artist.
+            let u = Remixer.untangle(artist: t.artist, title: t.title, remixer: r)
+            t.artist = u.artist; t.title = u.title; t.remixer = u.remixer
+        }
         return t
     }
 
