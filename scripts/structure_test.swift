@@ -135,6 +135,17 @@ t = AutoTransition.plan(out: sVo, fileEnd: sVo.totalBeats, inc: sVi, earliest: 1
 check("two vocals over each other: one phrase, mids with the bass", t.style == .short && t.blend.midsWithBass && t.cue + 32 == sVi.introEnd, t.reason)
 t = AutoTransition.plan(out: sVo, fileEnd: sVo.totalBeats, inc: s1, earliest: 100, keyClash: false)
 check("one vocal only: a normal blend", t.style == .long && !t.blend.midsWithBass)
+// Skip: a four-bar blend from the old track's next 4-bar line, the new bass on the swap.
+t = AutoTransition.soon(out: s1, inc: s1, earliest: 101, keyClash: false)
+check("skip: four bars from the next 4-bar line, new bassline on the swap",
+      t.style == .short && t.entry == 112 && t.blend.span == 16 && t.swapBeat == 128 && t.cue + 16 == s1.introEnd,
+      "\(t.style.rawValue) from \(t.entry), span \(t.blend.span), cue \(t.cue)")
+t = AutoTransition.soon(out: s1, inc: s1, earliest: 101, keyClash: true)
+check("skip, clashing keys: echo cut on the next bar", t.style == .echoCut && t.entry == 104 && t.cue == 32, "\(t.style.rawValue) at \(t.entry), cue \(t.cue)")
+t = AutoTransition.soon(out: s1, inc: sO, earliest: 101, keyClash: false)
+check("skip, new track without an intro: echo cut on the next bar", t.style == .echoCut && t.entry == 104, t.reason)
+t = AutoTransition.soon(out: nil, inc: nil, earliest: 101, keyClash: false)
+check("skip, no shape at all: four bars from bar 1", t.style == .short && t.entry == 112 && t.cue == 0)
 t = AutoTransition.plan(out: nil, fileEnd: 700, inc: nil, earliest: 100, keyClash: false)
 check("no shape at all: the old plan (four phrases before the file ends, from bar 1)",
       t.entry == floor((700 - 128) / 32) * 32 && t.cue == 0 && t.style == .long && !t.fromStructure, "entry \(t.entry)")

@@ -125,6 +125,35 @@ public struct AutoTransition: Equatable {
                               cue: cue, reason: "\(name): \(why)", fromStructure: outClear && incClear)
     }
 
+    /// **Skip**: the playing track has to go now, not at its end. A quick blend that starts on
+    /// the playing track's next 4-bar line (`earliest` or after): four bars, HIGH then MID, with
+    /// the bass flicked on the bar where they arrive. The new track is cued so its bassline
+    /// arrives on that swap, as in `plan`. Clashing keys, or a new track with no intro, get an
+    /// echo cut on the next bar instead. All over in about eight bars.
+    public static func soon(out: TrackStructure?, inc: TrackStructure?, earliest: Double, keyClash: Bool) -> AutoTransition {
+        let offset = out?.clear == true ? out!.phraseOffset : 0
+        let entry = ceil((earliest - offset) / 16 - 1e-9) * 16 + offset
+        let incClear = inc?.clear == true
+        let intro = incClear ? inc!.introEnd : nil
+        func onLine(_ c: Double) -> Double { incClear ? inc!.phraseLine(atOrAfter: c) : c }
+        let cutCue = onLine(intro.map { max(0, $0 - 32) } ?? 0)
+        func cut(_ why: String) -> AutoTransition {
+            AutoTransition(blend: AutoBlend(entry: ceil(earliest / 4) * 4, span: 0, style: .echoCut), cue: cutCue,
+                           reason: "skip, echo cut on the next bar: \(why)", fromStructure: false)
+        }
+        if keyClash { return cut("the keys clash") }
+        let span = 16.0
+        if let intro {
+            guard intro >= 8 else { return cut("the new track has no intro") }
+            return AutoTransition(blend: AutoBlend(entry: entry, span: span, style: .short),
+                                  cue: max(0, intro - span),
+                                  reason: "skip, four bars: the end of its intro (\(Int(intro)) beats) over the old track, bass in on the swap",
+                                  fromStructure: out?.clear == true)
+        }
+        return AutoTransition(blend: AutoBlend(entry: entry, span: span, style: .short), cue: 0,
+                              reason: "skip, four bars: the new track's intro isn't readable, so from bar 1", fromStructure: false)
+    }
+
     /// No phrase line left before the music ends: an echo cut on the next bar line (a beat or more
     /// ahead), so the old track still goes out cleanly.
     static func late(earliest: Double, musicEnd: Double, cue: Double, why: String) -> AutoTransition {

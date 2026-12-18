@@ -70,6 +70,10 @@ final class AppModel: ObservableObject {
     @Published var autoArc: AutoArc = AutoArc(rawValue: UserDefaults.standard.string(forKey: SettingsKey.autoArc) ?? "") ?? .steady {
         didSet { UserDefaults.standard.set(autoArc.rawValue, forKey: SettingsKey.autoArc) }
     }
+    /// An artist Auto picks the next song from (one song: it's cleared once that's loaded).
+    @Published var autoNextArtist: String?
+    /// The artist picker (the Vibe menu's "By an artist…") is open.
+    @Published var showArtistPicker = false
     /// Handoffs Auto finished this session (level 0's 'watch one' step).
     private var autoHandoffs = 0
     private(set) lazy var auto = AutoDJ(self)
@@ -661,6 +665,21 @@ final class AppModel: ObservableObject {
         }
         if on, let note { status = note }
     }
+    /// Skip, while Auto runs: mix the next track in now rather than at the playing one's end
+    /// (pressed again mid-blend, cut to it on the next bar). See `AutoDJ.skip`.
+    func autoSkip() {
+        guard autoOn, let note = auto.skip() else { return }
+        status = note
+    }
+    /// Picks the artist for Auto's next song, or nil for any. A waiting track by someone else
+    /// makes way for one by them.
+    func setAutoNextArtist(_ a: String?) {
+        autoNextArtist = a
+        if autoOn { auto.nextArtistChanged() }
+        status = a.map { "Auto: the next song will be by \($0)." } ?? "Auto: the next song can be by anyone."
+    }
+    /// Skip can do something: Auto is on and a track is playing.
+    var canSkip: Bool { autoOn && decks.contains { $0.playing } }
     func playAll() { mix.playAll() }
     /// Play all would start something: a loaded deck is not playing.
     var canPlayAll: Bool { (0..<2).contains { loadedPaths[$0] != nil && !decks[$0].playing } }
@@ -942,6 +961,8 @@ final class AppModel: ObservableObject {
             if canPlayAll { playAll() }
         case "stopAll":
             stopAll()
+        case "skip":
+            autoSkip()
         case "play":
             mix.play(deck: mix.outgoing)
         case "cue":
@@ -1051,7 +1072,8 @@ final class AppModel: ObservableObject {
             "surfaces": surfaces,
             // For a device set to All: SYNC, whether Cue a match is on, and what can be pressed now.
             "transport": ["sync": mix.syncOn, "match": has(.cueMatch), "canMatch": canCueMatch,
-                          "canPrev": canPreviousMatch, "canPlayAll": canPlayAll] as [String: Any],
+                          "canPrev": canPreviousMatch, "canPlayAll": canPlayAll,
+                          "auto": autoOn, "canSkip": canSkip] as [String: Any],
             // The phone page's version: a surface served an older one reloads itself.
             "page": pageVersion,
             // Each surface finds itself by its device id: [{"id", "name", "deck": "A" | "B" | "both",

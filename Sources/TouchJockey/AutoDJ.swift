@@ -63,6 +63,9 @@ final class AutoDJ {
     private var savedSync: Bool?
     /// When it last said it had nothing to pick, so it doesn't say so 30 times a second.
     private var lastNoPick: Date?
+    /// **Skip** was pressed: the next transition is planned to start now (`AutoTransition.soon`)
+    /// rather than at the playing track's end. Cleared when that blend starts.
+    private(set) var skipping = false
 
     /// Each track's shape, worked out once per track from its deck's waveform.
     private var structures: [String: TrackStructure] = [:]
@@ -90,6 +93,7 @@ final class AutoDJ {
         cued = nil
         refusedAt = nil
         lastNoPick = nil
+        skipping = false
         arcStart = nil
         arcStep = 0
         trimmed = [nil, nil]
@@ -119,6 +123,7 @@ final class AutoDJ {
         log.notice("off")
         blend = nil
         loading = false
+        skipping = false
         // A tempo glide stops where it is: you're DJing again, and the tempo is yours.
         mix.cancelTempoGlide()
         // Back to the level's own blend (the mixer, if it has one). The engine hands the sound
@@ -148,6 +153,73 @@ final class AutoDJ {
             mix.setSync(true)
             m.syncOn = true
         }
+    }
+
+    // MARK: Skip
+
+    /// **Skip**: move past the playing track now rather than at its end. With the next track
+    /// waiting, it's mixed in with a quick blend from the next 4-bar line (see
+    /// `AutoTransition.soon`); with none yet, as soon as one is loaded. Pressed again during a
+    /// blend, the rest of it is cut: everything flicks over on the next bar while the old track
+    /// echoes out. Returns what it did, for the status line.
+    @discardableResult
+    func skip() -> String? {
+        let o = mix.outgoing, out = mix.decks[o], inc = mix.decks[mix.incoming]
+        guard out.isPlaying, out.currentBeat() != nil else { return nil }
+        if inc.isPlaying {
+            guard var b = blend, !b.flicked else { return nil }
+            log.notice("skip mid-blend: echo cut on the next bar")
+            let to = mix.laneEnd(forDeck: mix.incoming)
+            for band in Band.allCases { mix.flick(band, to: to) }
+            mix.echoOut(deck: o, every: 4)
+            // No more slides from here: a lane set by hand cancels its flick.
+            b.plan = AutoBlend(entry: b.plan.entry, span: 0, style: .echoCut)
+            b.flicked = true
+            blend = b
+            return "Skipping: everything goes over to \(m.decks[mix.incoming].title) on the next bar."
+        }
+        log.notice("skip: planning the next transition to start now")
+        skipping = true
+        // Plan again on the next tick, this time to start now. A track already waiting keeps
+        // its place; the engine's start for it is dropped.
+        transition = nil
+        mix.planIncoming(atBeat: nil)
+        refusedAt = nil
+        let next = m.loadedPaths[mix.incoming] != nil && inc.grid != nil && !loading
+        return next ? "Skipping: \(m.decks[mix.incoming].title) comes in over the next few bars."
+                    : "Skipping: the next track comes in as soon as it's loaded."
+    }
+
+    /// Whether `t` is by `artist`: its artist names them (case and accents aside), alone or in a
+    /// collaboration ("Lane 8 & Kidnap" is by Lane 8).
+    static func isBy(_ t: LibraryTrack, _ artist: String) -> Bool {
+        let opts: String.CompareOptions = [.caseInsensitive, .diacriticInsensitive]
+        let name = artist.trimmingCharacters(in: .whitespaces)
+        guard !name.isEmpty else { return false }
+        if t.artist.compare(name, options: opts) == .orderedSame { return true }
+        // A whole name inside a longer credit, not part of another word ("Lane 8" isn't in "Lane 88").
+        var from = t.artist.startIndex
+        while let r = t.artist.range(of: name, options: opts, range: from..<t.artist.endIndex) {
+            let before = r.lowerBound == t.artist.startIndex ? nil : t.artist[t.artist.index(before: r.lowerBound)]
+            let after = r.upperBound == t.artist.endIndex ? nil : t.artist[r.upperBound]
+            if !(before?.isLetter ?? false || before?.isNumber ?? false), !(after?.isLetter ?? false || after?.isNumber ?? false) { return true }
+            from = r.upperBound
+        }
+        return false
+    }
+
+    /// An artist was picked for the next song (or the pick cleared). A track already waiting
+    /// that isn't by them, and isn't playing yet, makes way: the next tick loads one that is.
+    func nextArtistChanged() {
+        guard let a = m.autoNextArtist, !loading else { return }
+        let i = mix.incoming, inc = mix.decks[i]
+        guard !inc.isPlaying, let p = m.loadedPaths[i] else { return }
+        if let t = m.library.track(at: p), Self.isBy(t, a) { return }
+        log.notice("next artist \(a, privacy: .public): the waiting track makes way")
+        played.insert(p)
+        transition = nil
+        cued = nil
+        mix.planIncoming(atBeat: nil)
     }
 
     // MARK: Every tick (30 times a second)
@@ -220,7 +292,12 @@ final class AutoDJ {
         let keys = (mix.decks[o].key, mix.decks[i].key)
         let clash = keys.0.flatMap { a in keys.1.map { MusicalKey.compatibility(a, $0) == 2 } } ?? false
         let missed = transition?.path == path
-        let t = AutoTransition.plan(out: outS, fileEnd: end, inc: incS, earliest: ob + 4, keyClash: clash)
+        var t = AutoTransition.plan(out: outS, fileEnd: end, inc: incS, earliest: ob + 4, keyClash: clash)
+        // Skip: a quick blend now, unless the usual one would be over sooner anyway.
+        if skipping {
+            let soon = AutoTransition.soon(out: outS, inc: incS, earliest: ob + 4, keyClash: clash)
+            if soon.swapBeat < t.swapBeat { t = soon }
+        }
         transition = (path, t)
         if abs(mix.decks[i].parkedBeat - t.cue) > 0.01 { mix.seek(deck: i, toBeat: t.cue) }
         cued = (i, path)
@@ -276,6 +353,7 @@ final class AutoDJ {
             }
             let plan = planned ?? AutoBlend(entry: entry, trackEnd: musicEnd)
             blend = (o, plan, from, from[.low] == to, nil)
+            skipping = false
             log.notice("blend (\(plan.style.rawValue, privacy: .public)\(plan.midsWithBass ? ", mids with the bass" : "", privacy: .public)) from beat \(entry) over \(plan.span) beats\(planned == nil ? " (not Auto's own plan)" : "", privacy: .public)")
             // Both tracks in the blend are played now: when it's over, the deck the old one is
             // left on needs a new track (one you load there yourself is the only exception).
@@ -312,6 +390,7 @@ final class AutoDJ {
                     log.error("trainwreck guard: beats \(String(format: "%.2f", e), privacy: .public) of a beat apart for two bars; bailing out with an echo cut")
                     for band in Band.allCases { mix.flick(band, to: to) }
                     mix.echoOut(deck: o, every: 4)
+                    b.plan = AutoBlend(entry: b.plan.entry, span: 0, style: .echoCut)
                     b.flicked = true
                 }
             } else { b.badSince = nil }
@@ -448,7 +527,24 @@ final class AutoDJ {
         let bpm = g.bpm * (mix.glideTarget(deck: outIndex) ?? Double(out.playRate))
         if let p = m.loadedPaths[outIndex], history.last != p { history.append(p) }
         let recent = history.dropLast().reversed().prefix(4).compactMap { m.library.track(at: $0)?.artist }
-        let usable = fresh()
+        var usable = fresh()
+        // An artist picked for the next song: only their tracks, from the pool if it has any,
+        // else from the whole library (any not on a deck, played or not).
+        let artist = m.autoNextArtist
+        if let a = artist {
+            var mine = usable.filter { Self.isBy($0, a) }
+            if mine.isEmpty {
+                let onDecks = Set(m.loadedPaths.compactMap { $0 })
+                mine = AppModel.usableTracks(m.library.playableTracks.filter { Self.isBy($0, a) }, avoiding: onDecks)
+            }
+            if mine.isEmpty {
+                log.notice("no track by \(a, privacy: .public) to play next")
+                m.status = "Auto: no other track by \(a) to play, so it picks as usual."
+                m.autoNextArtist = nil
+            } else {
+                usable = mine
+            }
+        }
         // The energy arc's target for the next track.
         let energy = structure(deck: outIndex).map { s -> (target: Double, rising: Bool) in
             if arcStart == nil { arcStart = s.energy }
@@ -480,6 +576,8 @@ final class AutoDJ {
             self.loading = false
             guard ok else { self.played.insert(pick.path); return }   // try another on the next tick
             let key = pick.key.map { ", key \($0)" } ?? ""
+            // The artist was for this one song: after it, Auto picks as usual.
+            if let a = artist, self.m.autoNextArtist == a { self.m.autoNextArtist = nil }
             self.m.status = String(format: "Auto: next up %@ (%.1f BPM%@).", pick.title, pick.bpm ?? 0, key)
         }
     }

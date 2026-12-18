@@ -34,6 +34,9 @@ struct TouchJockeyApp: App {
                 .sheet(isPresented: $model.showGuide) {
                     GuideView().id(uiScale).environmentObject(model).preferredColorScheme(.dark)
                 }
+                .sheet(isPresented: $model.showArtistPicker) {
+                    ArtistPickerView().id(uiScale).environmentObject(model).preferredColorScheme(.dark)
+                }
                 // A level just passed.
                 .sheet(isPresented: Binding(get: { model.levelUp != nil }, set: { if !$0 { model.levelUp = nil } })) {
                     if let up = model.levelUp {
@@ -58,6 +61,9 @@ struct TouchJockeyApp: App {
             CommandGroup(after: .toolbar) {
                 Button("Start Screen") { model.showStart = true }
                     .keyboardShortcut("h", modifiers: [.command, .shift])
+                Button("Skip to the Next Track") { model.autoSkip() }
+                    .keyboardShortcut(.rightArrow)
+                    .disabled(!model.autoOn)
                 Divider()
                 Button("Bigger Text") { uiScale = UIScale.stepped(uiScale, by: 0.1) }
                     .keyboardShortcut("+")
@@ -290,7 +296,7 @@ struct AutoButton: View {
             .buttonStyle(Segment(color: c, filled: on, narrow: true))
             .tip(vibe
                  ? "**Vibe: \(m.autoGenres.sorted().joined(separator: ", "))**. Auto plays only these genres.\n\nClick to change them, or the energy."
-                 : "**Vibe**: choose the genres Auto keeps to, from submenus by family (House, Techno…), and how the energy goes: steady, building, or up and down.\n\nWith no genre chosen, Auto follows the genre of what's playing and drifts only to related ones.")
+                 : "**Vibe**: choose the genres Auto keeps to, from submenus by family (House, Techno…), and how the energy goes: steady, building, or up and down. **Next song** picks the artist of the next track.\n\nWith no genre chosen, Auto follows the genre of what's playing and drifts only to related ones.")
         }
         .fixedSize()
         .background(RoundedRectangle(cornerRadius: 6).fill(on ? c : c.opacity(0.04)))
@@ -732,6 +738,12 @@ struct ContentView: View {
                 Spacer()
                 connectedIndicator
                 AutoButton(menu: vibeMenu)
+                if m.autoOn {
+                    Button { m.autoSkip() } label: { Label("Skip", systemImage: "forward.end") }
+                        .tjButton(TJ.mint)
+                        .disabled(!m.canSkip)
+                        .tip("**Skip**: move on from this track now. Auto mixes the next one in over the next few bars instead of waiting for this one to end.\n\nClick again during the blend to cut straight to the new track on the next bar.\n\nShortcut: **⌘→**")
+                }
                 levelBadge
                 Button { withAnimation(.easeOut(duration: 0.3)) { m.showStart = true } } label: { Image(systemName: "house") }
                     .tjButton(TJ.mute)
@@ -755,6 +767,11 @@ struct ContentView: View {
         items += AutoArc.allCases.map { arc in
             PopMenu.Item(title: arc.menuTitle, checked: m.autoArc == arc) { m.autoArc = arc }
         }
+        // The next song: by anyone, or by an artist picked for it (one song, then as usual).
+        items += [.separator, PopMenu.Item(title: "Next song"), .separator,
+                  PopMenu.Item(title: "By any artist", action: { m.setAutoNextArtist(nil) }, isChecked: { m.autoNextArtist == nil }),
+                  PopMenu.Item(title: m.autoNextArtist.map { "By \($0)… (change)" } ?? "By an artist…",
+                               action: { m.showArtistPicker = true }, isChecked: { m.autoNextArtist != nil })]
         items += [.separator, PopMenu.Item(title: "Vibe: the genres Auto plays"), .separator,
                   PopMenu.Item(title: "Any genre", action: { m.autoGenres = [] }, isChecked: { m.autoGenres.isEmpty }),
                   .separator]
