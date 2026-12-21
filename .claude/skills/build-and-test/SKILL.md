@@ -26,7 +26,10 @@ description: How to build, run and test Touch Jockey on this Mac (Command Line T
   run. The user is often running it; don't launch a second copy, and don't drive
   their session (the phone page or the WebSocket) without saying so.
 - Developer launch arguments: `--a <file> --b <file> --volume 0.15` preload decks
-  and set a quiet master volume.
+  and set a quiet master volume. `--from <beat>` parks deck A on that beat, and `--auto`
+  turns Auto on once deck A has loaded: with `--from` near A's end, a transition starts
+  within a minute. Watch it with `/usr/bin/log stream --predicate 'subsystem == "TouchJockey"'`
+  (Auto logs its plan, style and reason). Quit the app when done.
 - The app scans `~/Music` but skips Apple Music, iTunes and GarageBand folders,
   which would trigger a macOS media-library prompt.
 

@@ -61,9 +61,19 @@ final class AppModel: ObservableObject {
     /// **Auto**: Touch Jockey picks and mixes the tracks by itself (see `AutoDJ`).
     @Published private(set) var autoOn = false
     /// The genres Auto keeps to (the vibe), as the library writes them; empty for any genre.
-    @Published var autoGenres: Set<String> = Set(UserDefaults.standard.stringArray(forKey: SettingsKey.autoGenres) ?? []) {
+    /// Saved names are spelled the standard way (`GenreNames`) as they load.
+    @Published var autoGenres: Set<String> = Set((UserDefaults.standard.stringArray(forKey: SettingsKey.autoGenres) ?? [])
+                                                    .compactMap(GenreNames.canonical)) {
         didSet { UserDefaults.standard.set(autoGenres.sorted(), forKey: SettingsKey.autoGenres) }
     }
+    /// How Auto steers the energy over a set (its Vibe menu): steady by default.
+    @Published var autoArc: AutoArc = AutoArc(rawValue: UserDefaults.standard.string(forKey: SettingsKey.autoArc) ?? "") ?? .steady {
+        didSet { UserDefaults.standard.set(autoArc.rawValue, forKey: SettingsKey.autoArc) }
+    }
+    /// An artist Auto picks the next song from (one song: it's cleared once that's loaded).
+    @Published var autoNextArtist: String?
+    /// The artist picker (the Vibe menu's "By an artist…") is open.
+    @Published var showArtistPicker = false
     /// Handoffs Auto finished this session (level 0's 'watch one' step).
     private var autoHandoffs = 0
     private(set) lazy var auto = AutoDJ(self)
@@ -228,18 +238,30 @@ final class AppModel: ObservableObject {
         applyLaunchArguments()
     }
 
-    /// Developer shortcuts: `--a <file> --b <file> --volume 0.3` preload decks and override both volumes for this launch only.
+    /// Developer shortcuts preload decks with `--a <file> --b <file>`. For this launch only,
+    /// `--volume 0.3` overrides both output levels without changing their saved values.
+    /// `--from <beat>` parks deck A there, and `--auto` turns Auto on once deck A is loaded (or
+    /// at once without `--a`), for watching a transition without clicking.
     private func applyLaunchArguments() {
         let args = ProcessInfo.processInfo.arguments
         func value(_ flag: String) -> String? {
             guard let i = args.firstIndex(of: flag), i + 1 < args.count else { return nil }
             return args[i + 1]
         }
+        let auto = args.contains("--auto")
         if let v = value("--volume").flatMap(Double.init) {
             mix.setSpeakerVolume(v)
             mix.setHeadphoneVolume(v)
         }
-        if let a = value("--a") { loadTrack(URL(fileURLWithPath: a), into: 0) }
+        if let a = value("--a") {
+            loadTrack(URL(fileURLWithPath: a), into: 0) { [weak self] ok in
+                guard let self, ok else { return }
+                if let f = value("--from").flatMap(Double.init) { self.mix.seek(deck: 0, toBeat: f) }
+                if auto { self.setAuto(true) }
+            }
+        } else if auto {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in self?.setAuto(true) }
+        }
         if let b = value("--b") { loadTrack(URL(fileURLWithPath: b), into: 1) }
     }
 
@@ -364,6 +386,7 @@ final class AppModel: ObservableObject {
     /// Keeps the tracks on the decks, and the ones being loaded, in the audio cache.
     private func pinTracks() {
         library.pinned = Set((loadedPaths + loadingPaths).compactMap { $0 })
+        library.loading = Set(loadingPaths.compactMap { $0 })
     }
 
     /// Fetches a few tracks that blend with the outgoing one, in the background, so Cue a match,
@@ -426,11 +449,12 @@ final class AppModel: ObservableObject {
     }
 
     /// Library tracks good enough to mix with: a confident BPM and at least three minutes long
-    /// (long enough for a few phrases, and no radio liners).
-    static func usableTracks(_ tracks: [LibraryTrack], avoiding avoid: Set<String>) -> [LibraryTrack] {
+    /// (long enough for a few phrases, and no radio liners). `minConfidence`: how sure the BPM must
+    /// be (below 0.25 it's a guess; Auto asks for 0.5 where it can, see `AutoDJ`).
+    static func usableTracks(_ tracks: [LibraryTrack], avoiding avoid: Set<String>, minConfidence: Double = 0.25) -> [LibraryTrack] {
         tracks.filter { t in
             guard let bpm = t.bpm, bpm > 0 else { return false }
-            return (t.bpmConfidence ?? 1) >= 0.25 && t.duration >= 180 && !avoid.contains(t.path)
+            return (t.bpmConfidence ?? 1) >= minConfidence && t.duration >= 180 && !avoid.contains(t.path)
         }
     }
 
@@ -457,17 +481,24 @@ final class AppModel: ObservableObject {
     /// The tracks in `usable` that may follow the outgoing deck's track, best first (see
     /// `TrackPicker`). `readyWeight` is how much a track already on this Mac counts; `recentArtists`
     /// are the artists played before the outgoing track, most recent first.
-    func rankedNext(in usable: [LibraryTrack], readyWeight: Double, recentArtists: [String] = []) -> [TrackPicker.Scored] {
+    ///
+    /// Auto passes more: `bpm`, the tempo the playing deck will be heard at when the next blend
+    /// starts (its own grid's tempo otherwise), and `energy`, its energy arc's target (with whether
+    /// the arc is rising), which brings each track's energy (`TrackProfiles`) into the score.
+    func rankedNext(in usable: [LibraryTrack], readyWeight: Double, recentArtists: [String] = [],
+                    bpm heardBPM: Double? = nil, energy: (target: Double, rising: Bool)? = nil) -> [TrackPicker.Scored] {
         let out = mix.outgoing, d = mix.decks[out]
-        guard let bpm = d.grid?.bpm else { return [] }
+        guard let bpm = heardBPM ?? d.grid?.bpm else { return [] }
         let path = loadedPaths[out]
         let ctx = TrackPicker.Context(bpm: bpm, key: d.key, genre: path.flatMap { library.track(at: $0)?.genre },
                                       title: decks[out].title, artist: decks[out].artist, path: path,
-                                      recentArtists: recentArtists)
+                                      recentArtists: recentArtists, targetEnergy: energy?.target, rising: energy?.rising ?? false)
+        let profiles = TrackProfiles.shared
         let cands = usable.map { t in
             TrackPicker.Candidate(t, readiness: !library.isLocal(t) ? .remote
                                     : AnalysisCache.has(t.url, stamp: t.stamp) ? .analysed : .local,
-                                  liked: library.crates.has(t.path, tag: "Like"))
+                                  liked: library.crates.has(t.path, tag: "Like"),
+                                  energy: energy == nil ? nil : profiles.energy(t))
         }
         return TrackPicker.ranked(cands, after: ctx, readyWeight: readyWeight)
     }
@@ -678,6 +709,21 @@ final class AppModel: ObservableObject {
         }
         if on, let note { status = note }
     }
+    /// Skip, while Auto runs: mix the next track in now rather than at the playing one's end
+    /// (pressed again mid-blend, cut to it on the next bar). See `AutoDJ.skip`.
+    func autoSkip() {
+        guard autoOn, let note = auto.skip() else { return }
+        status = note
+    }
+    /// Picks the artist for Auto's next song, or nil for any. A waiting track by someone else
+    /// makes way for one by them.
+    func setAutoNextArtist(_ a: String?) {
+        autoNextArtist = a
+        if autoOn { auto.nextArtistChanged() }
+        status = a.map { "Auto: the next song will be by \($0)." } ?? "Auto: the next song can be by anyone."
+    }
+    /// Skip can do something: Auto is on and a track is playing.
+    var canSkip: Bool { autoOn && decks.contains { $0.playing } }
     func playAll() { mix.playAll() }
     /// Play all would start something: a loaded deck is not playing.
     var canPlayAll: Bool { (0..<2).contains { loadedPaths[$0] != nil && !decks[$0].playing } }
@@ -959,6 +1005,8 @@ final class AppModel: ObservableObject {
             if canPlayAll { playAll() }
         case "stopAll":
             stopAll()
+        case "skip":
+            autoSkip()
         case "play":
             mix.play(deck: mix.outgoing)
         case "cue":
@@ -1070,7 +1118,8 @@ final class AppModel: ObservableObject {
             "surfaces": surfaces,
             // For a device set to All: SYNC, whether Cue a match is on, and what can be pressed now.
             "transport": ["sync": mix.syncOn, "match": has(.cueMatch), "canMatch": canCueMatch,
-                          "canPrev": canPreviousMatch, "canPlayAll": canPlayAll] as [String: Any],
+                          "canPrev": canPreviousMatch, "canPlayAll": canPlayAll,
+                          "auto": autoOn, "canSkip": canSkip] as [String: Any],
             // The phone page's version: a surface served an older one reloads itself.
             "page": pageVersion,
             // Each surface finds itself by its device id: [{"id", "name", "deck": "A" | "B" | "both",

@@ -14,12 +14,23 @@ struct SongDetailsTarget: Identifiable {
 struct SongDetailsView: View {
     let target: SongDetailsTarget
     @EnvironmentObject var lib: LibraryModel
+    @EnvironmentObject var m: AppModel
     @Environment(\.dismiss) private var dismiss
     @State private var title = ""
     @State private var artist = ""
     @State private var album = ""
-    @State private var genre = ""
+    @State private var remixer = ""
+    /// The remixer read from the title, when the user hasn't chosen one.
+    @State private var foundRemixer: String?
+    @State private var genres: [String] = []
+    /// The library's genres, most used first, for the genre picker.
+    @State private var commonGenres: [String] = []
+    /// The picker waits for `load`, so it opens on the family of the track's genre.
+    @State private var loaded = false
     @State private var file: LibraryTrack?
+    /// The genre guessed from the audio, when that's what the library shows: kept as it is, it
+    /// stays a guess rather than becoming the user's own.
+    @State private var guessedGenre: String?
     /// Crates the track will be in, by id, and new crates to make for it, by name.
     @State private var inCrates: Set<UUID> = []
     @State private var newCrates: [String] = []
@@ -35,25 +46,36 @@ struct SongDetailsView: View {
     @State private var deleting = false
     @State private var deleteError: String?
 
-    enum Field { case title, artist, album, genre, crate, tag }
+    enum Field { case title, artist, album, remixer, crate, tag }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 8) {
                 Cap(text: "Song details")
                 InfoTip("""
-                    **Song details** change what the library shows for this track: its **title**, **artist**, **album** and **genre**, and which **crates** and **tags** it has.
+                    **Song details** change what the library shows for this track: its **title**, **artist**, **album**, **remixer** and **genre**, and which **crates** and **tags** it has.
 
                     The audio file isn't changed, so it works for tracks that are only on the music server too. Other apps still see the file's own tags.
 
-                    Empty the album for none. An emptied title or artist goes back to the file's. **Use the file's tags** puts all four back.
+                    The **remixer** is read from the title's brackets: "One By One (Stephen Jusko & DJ Blacklow Remix)" is a remix by Stephen Jusko & DJ Blacklow. Type another to correct it.
+
+                    **Genres** come from a fixed list, up to \(GenreNames.maxGenres): click one to add it or take it off, or type in **Find a genre** and press Return. With none picked, the file's own genre shows.
+
+                    Empty the album or remixer for none. An emptied title or artist goes back to the file's. **Use the file's tags** puts them all back.
                     """)
             }
             Group {
                 field("Title", $title, file?.title, .title)
                 field("Artist", $artist, file?.artist, .artist)
                 field("Album", $album, (file?.album).flatMap { $0.isEmpty ? nil : $0 } ?? "No album", .album)
-                field("Genre", $genre, file?.genre ?? "No genre", .genre)
+                field("Remixer", $remixer, foundRemixer ?? "No remixer", .remixer)
+            }
+            HStack(alignment: .top, spacing: 10) {
+                Text("Genres").font(.tj(12, weight: .semibold)).foregroundColor(TJ.mute).frame(width: 60, alignment: .leading)
+                    .padding(.top, 5)
+                if loaded {
+                    GenrePicker(selection: $genres, common: commonGenres, emptyText: noGenreText)
+                }
             }
             Text((target.path as NSString).lastPathComponent)
                 .font(.tj(10.5)).foregroundColor(TJ.mute).lineLimit(1).truncationMode(.middle)
@@ -103,7 +125,7 @@ struct SongDetailsView: View {
                 .disabled(deleting || !lib.canDelete(target.path))
                 .tip(lib.canDelete(target.path)
                      ? "**Delete song** for good: from the music server too, not just this library. You'll be asked first."
-                     : "It's on a deck. Eject it to delete it.")
+                     : "It's loading onto a deck or downloading. Try again in a moment.")
                 .confirmationDialog(deleteTitle, isPresented: $confirmDelete, titleVisibility: .visible) {
                     Button("Delete", role: .destructive, action: delete)
                 } message: {
@@ -125,7 +147,7 @@ struct SongDetailsView: View {
 
     private func field(_ label: String, _ text: Binding<String>, _ placeholder: String?, _ f: Field) -> some View {
         HStack(spacing: 10) {
-            Text(label).font(.tj(12, weight: .semibold)).foregroundColor(TJ.mute).frame(width: 52, alignment: .leading)
+            Text(label).font(.tj(12, weight: .semibold)).foregroundColor(TJ.mute).frame(width: 60, alignment: .leading)
             TextField(placeholder ?? "", text: text)
                 .textFieldStyle(.plain).font(.tj(13)).focused($focused, equals: f)
                 .padding(.horizontal, 8).frame(height: 26)
@@ -136,7 +158,7 @@ struct SongDetailsView: View {
 
     private func section<Content: View>(_ label: String, @ViewBuilder _ content: () -> Content) -> some View {
         HStack(alignment: .top, spacing: 10) {
-            Text(label).font(.tj(12, weight: .semibold)).foregroundColor(TJ.mute).frame(width: 52, alignment: .leading)
+            Text(label).font(.tj(12, weight: .semibold)).foregroundColor(TJ.mute).frame(width: 60, alignment: .leading)
                 .padding(.top, 5)
             FlowLayout(spacing: 6) { content() }
         }
@@ -169,10 +191,21 @@ struct SongDetailsView: View {
         title = shown?.title ?? ""
         artist = shown?.artist ?? ""
         album = shown?.album ?? ""
-        genre = shown?.genre ?? ""
+        foundRemixer = lib.foundRemixer(at: target.path)
+        remixer = shown?.remixer ?? ""
+        genres = GenreNames.split(shown?.genre)
+        commonGenres = GenrePicker.common(in: lib.tracks)
+        guessedGenre = shown?.genreGuessed == true ? shown?.genre : nil
         inCrates = Set(lib.crates.crates.filter { lib.crates.contains($0.id, target.path) }.map(\.id))
         tags = Set(lib.crates.tags(of: target.path))
         focused = .title
+        loaded = true
+    }
+
+    /// With no genre picked, the file's own genre shows (or the guess from the audio).
+    private var noGenreText: String {
+        guard let g = file?.genre ?? guessedGenre else { return "No genre" }
+        return "None picked: shows \(g)"
     }
 
     private var shownName: String {
@@ -183,39 +216,22 @@ struct SongDetailsView: View {
 
     private var deleteTitle: String { "Delete \(shownName)?" }
 
-    /// Exactly what goes, file by file, so nothing is a surprise.
-    private var deleteMessage: String {
-        guard let p = deletePlan else { return "" }
-        var lines: [String] = []
-        if let server = p.serverFile {
-            lines.append("Deletes the file on \(p.host ?? "the music server") for good (it can't be put back):\n\(server)")
-            if let local = p.localFile { lines.append("Deletes its copy on this Mac:\n\(local)") }
-        } else if let local = p.localFile {
-            lines.append("Moves the file to the Trash (it's the only copy):\n\(local)")
-        }
-        var also: [String] = []
-        if !p.crates.isEmpty { also.append("crates: \(p.crates.joined(separator: ", "))") }
-        if !p.tags.isEmpty { also.append("tags: \(p.tags.joined(separator: ", "))") }
-        if p.hasAnalysis { also.append("its beat analysis") }
-        if p.hasEdits { also.append("your edited details") }
-        also.append("recently played")
-        lines.append("Also removes it from Touch Jockey's \(also.joined(separator: "; ")).")
-        if p.serverFile != nil {
-            lines.append("If Lidarr still monitors its album, it may download it again: unmonitor it there.")
-        }
-        return lines.joined(separator: "\n\n")
-    }
+    private var deleteMessage: String { deletePlan?.message ?? "" }
 
     private func delete() {
         deleting = true
-        lib.deleteTrack(target.path) { error in
+        lib.deleteTrack(target.path) { result in
             deleting = false
-            if let error { deleteError = error.localizedDescription } else { dismiss() }
+            switch result {
+            case .success(let summary): m.status = summary; dismiss()
+            case .failure(let error): deleteError = error.localizedDescription
+            }
         }
     }
 
     private func useFileTags() {
-        title = file?.title ?? ""; artist = file?.artist ?? ""; album = file?.album ?? ""; genre = file?.genre ?? ""
+        title = file?.title ?? ""; artist = file?.artist ?? ""; album = file?.album ?? ""; genres = GenreNames.split(file?.genre)
+        remixer = foundRemixer ?? ""
     }
 
     private func save() {
@@ -225,9 +241,14 @@ struct SongDetailsView: View {
         }
         // An emptied album means none (stored as "-"); an emptied title or artist goes back to the file's.
         let noAlbum = album.trimmingCharacters(in: .whitespaces).isEmpty && !(file?.album ?? "").isEmpty
+        // Likewise an emptied remixer, when the title names one; the one read from the title isn't stored.
+        let noRemixer = remixer.trimmingCharacters(in: .whitespaces).isEmpty && foundRemixer != nil
         let d = DetailOverrides.Details(title: override(title, file?.title), artist: override(artist, file?.artist),
-                                        album: noAlbum ? "-" : override(album, file?.album))
-        lib.setDetails(path: target.path, details: d, genre: override(genre, file?.genre))
+                                        album: noAlbum ? "-" : override(album, file?.album),
+                                        remixer: noRemixer ? "-" : override(remixer, foundRemixer))
+        let picked = genres.joined(separator: ", ")
+        let keepsGuess = guessedGenre != nil && picked == guessedGenre
+        lib.setDetails(path: target.path, details: d, genre: keepsGuess ? nil : override(picked, file?.genre))
 
         let path = target.path, wantCrates = inCrates, makeCrates = newCrates, wantTags = tags
         lib.editCrates { c in

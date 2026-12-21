@@ -16,7 +16,7 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap">
 <style>
 :root{--bg:#0b0c0f;--panel:#15171c;--line:#2a2e38;--text:#eceef2;--mute:#8b909c;
---A:#5cb8ff;--B:#ff9a3d;--gold:#ffc44d;--sky:#8fd0ff;--lav:#c49bff;--rose:#ff5f8f}
+--A:#5cb8ff;--B:#ff9a3d;--gold:#ffc44d;--sky:#8fd0ff;--lav:#c49bff;--rose:#ff5f8f;--mint:#5fe3b0}
 *{box-sizing:border-box;margin:0;padding:0;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
 html{height:100%;background:#0b0c0f}
 html,body{position:fixed;inset:0;background:var(--bg);color:var(--text);overflow:hidden;overscroll-behavior:none;touch-action:none;
@@ -688,6 +688,8 @@ const PAUSE_ICON = '<svg class="tpIcon" viewBox="0 0 24 24"><rect x="5.5" y="4.5
   mid.style.setProperty("--c", "var(--gold)");
   TP.playAll = mk(mid, "playAll", "PLAY ALL"); TP.playAll.style.setProperty("--c", "var(--sky)");
   TP.stopAll = mk(mid, "stopAll", "STOP ALL"); TP.stopAll.style.setProperty("--c", "var(--rose)");
+  // While Auto runs on the Mac: mix the next track in now (again mid-blend: cut to it).
+  TP.skip = mk(mid, "skip", "SKIP"); TP.skip.style.setProperty("--c", "var(--mint)");
 })();
 $("transport").addEventListener("pointerdown", e => {
   const b = e.target.closest(".tpBtn"); if (!b || b.disabled) return;
@@ -714,6 +716,7 @@ function renderTransport() {
     t.prev.disabled = !tp.canPrev; t.next.disabled = !tp.canMatch;
   }
   TP.playAll.disabled = !tp.canPlayAll;
+  TP.skip.hidden = !tp.auto; TP.skip.disabled = !tp.canSkip;
 }
 
 // The filter's spring back to off, drawn over about 130 ms (the Mac sweeps the sound back

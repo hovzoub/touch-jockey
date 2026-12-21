@@ -228,6 +228,80 @@ public struct RemoteSource: Equatable {
         _ = try run("[ ! -e \(q) ] || rm -- \(q)", timeout: 30)
     }
 
+    // MARK: Lidarr
+
+    /// What Lidarr did about a deleted file.
+    public enum LidarrOutcome: Equatable {
+        /// No Lidarr container runs on the host.
+        case noLidarr
+        /// Lidarr runs but doesn't manage this file (a HotRip download, say).
+        case notManaged
+        /// Lidarr managed it: its album is now unmonitored, so it isn't downloaded again, and
+        /// Lidarr deleted the file and forgot it. `album` is the album's title.
+        case unmonitored(album: String)
+        /// A dry run: Lidarr manages it, in this album, and nothing was changed.
+        case wouldUnmonitor(album: String)
+    }
+
+    /// Tells Lidarr, when it runs on the host in Docker and manages this file, to stop monitoring
+    /// the file's album and to delete the file, so a plain `rm` doesn't leave a "missing" track
+    /// that Lidarr downloads again. Lidarr has no per-track monitoring, so the whole album is
+    /// unmonitored; its other files stay. Talks to Lidarr's API from inside its container (the
+    /// API key is read there and never leaves the host). `dryRun` only looks. Blocking.
+    public func forgetInLidarr(_ relativePath: String, dryRun: Bool = false) throws -> LidarrOutcome {
+        guard !relativePath.isEmpty, !relativePath.hasPrefix("/"),
+              !relativePath.split(separator: "/").contains("..") else { return .notManaged }
+        let cmd = "bash -c \(Self.quote(Self.lidarrScript)) tj \(Self.quote(relativePath)) \(dryRun ? 1 : 0)"
+        let out = String(decoding: try run(cmd, timeout: 60), as: UTF8.self)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let fields = out.split(separator: "\t", maxSplits: 1, omittingEmptySubsequences: false).map(String.init)
+        switch fields.first {
+        case "none": return .noLidarr
+        case "unmanaged": return .notManaged
+        case "unmonitored": return .unmonitored(album: fields.count > 1 ? fields[1] : "")
+        case "dry": return .wouldUnmonitor(album: fields.count > 1 ? fields[1] : "")
+        default: throw Failure.ssh(status: -1, message: "Lidarr gave an answer Touch Jockey doesn't know: \(out.prefix(200))")
+        }
+    }
+
+    /// Runs on the host as `bash -c script tj <relative path> <dry run 0|1>`. Prints one line:
+    /// `none`, `unmanaged`, `dry<TAB>album` or `unmonitored<TAB>album`. Matches the file by its
+    /// path under each of Lidarr's root folders, whatever the container calls the music folder.
+    static let lidarrScript = #"""
+    set -u
+    rel=$1; dry=$2
+    c=$(docker ps --format '{{.Names}}\t{{.Image}}' 2>/dev/null | awk -F'\t' 'tolower($2) ~ /lidarr/ { print $1; exit }')
+    [ -n "$c" ] || { echo none; exit 0; }
+    api() {
+      docker exec -i "$c" sh -c '
+        cfg=/config/config.xml
+        K=$(sed -n "s:.*<ApiKey>\(.*\)</ApiKey>.*:\1:p" $cfg)
+        P=$(sed -n "s:.*<Port>\(.*\)</Port>.*:\1:p" $cfg); B=$(sed -n "s:.*<UrlBase>\(.*\)</UrlBase>.*:\1:p" $cfg)
+        u="http://localhost:${P:-8686}${B}/api/v1/$2"
+        if [ "$1" = GET ] || [ "$1" = DELETE ]; then curl -sSf -X "$1" -H "X-Api-Key: $K" "$u"
+        else curl -sSf -X "$1" -H "X-Api-Key: $K" -H "Content-Type: application/json" --data-binary @- "$u"; fi' sh "$1" "$2"
+    }
+    fail() { echo "Lidarr: $1" >&2; exit 1; }
+    roots=$(api GET rootfolder </dev/null | jq -r '.[].path') || fail "couldn't list its root folders"
+    artists=$(api GET artist </dev/null) || fail "couldn't list its artists"
+    top=${rel%%/*}; id=; full=
+    while IFS= read -r r; do
+      [ -n "$r" ] || continue
+      id=$(printf '%s' "$artists" | jq -r --arg p "${r%/}/$top" 'first(.[] | select(.path == $p) | .id) // empty')
+      if [ -n "$id" ]; then full="${r%/}/$rel"; break; fi
+    done <<< "$roots"
+    [ -n "$id" ] || { echo unmanaged; exit 0; }
+    tf=$(api GET "trackfile?artistId=$id" </dev/null | jq -c --arg p "$full" 'first(.[] | select(.path == $p)) // empty') \
+      || fail "couldn't list the artist's files"
+    [ -n "$tf" ] || { echo unmanaged; exit 0; }
+    tfid=$(printf '%s' "$tf" | jq -r .id); album=$(printf '%s' "$tf" | jq -r .albumId)
+    title=$(api GET "album/$album" </dev/null | jq -r '.title // ""' | tr '\t\n' '  ')
+    if [ "$dry" = 1 ]; then printf 'dry\t%s\n' "$title"; exit 0; fi
+    printf '{"albumIds":[%s],"monitored":false}' "$album" | api PUT album/monitor >/dev/null || fail "couldn't unmonitor “$title”"
+    api DELETE "trackfile/$tfid" </dev/null >/dev/null || fail "unmonitored “$title” but couldn't delete the file"
+    printf 'unmonitored\t%s\n' "$title"
+    """#
+
     // MARK: Uploading
 
     /// Copies a file from this Mac up to `relativePath` on the host, creating its folder, through a
