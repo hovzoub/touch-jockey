@@ -36,6 +36,9 @@ swiftc $OPT -target "$TARGET" -parse-as-library -I "$OUT/obj" -L "$OUT/obj" -lTJ
 cp -R Sources/TouchJockey/Surface "$APP/Contents/Resources/Surface"
 cp -R Sources/TouchJockey/Guide "$APP/Contents/Resources/Guide"
 
+echo "› Get songs helpers"
+bash scripts/bundle_songs_tools.sh "$APP"
+
 # App icon from the official 1024 px PNG.
 ICONSET="$OUT/obj/AppIcon.iconset"
 rm -rf "$ICONSET"; mkdir -p "$ICONSET"
@@ -61,5 +64,5 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
   <key>NSLocalNetworkUsageDescription</key><string>Touch Jockey talks to the phones and tablets you use as controllers.</string>
 </dict></plist>
 PLIST
-codesign --force --sign - "$APP" >/dev/null 2>&1 || true
+codesign --force --sign - "$APP"
 echo "done: $APP"

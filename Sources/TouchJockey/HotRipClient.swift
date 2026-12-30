@@ -6,6 +6,9 @@ import Foundation
 /// Progress comes over server-sent events.
 struct HotRipClient {
     var base: URL
+    var native: NativeSongs? = nil
+
+    func label(_ source: Source) -> String { native != nil && source == .youtube_music ? "YouTube" : source.label }
 
     static let defaultURL = "http://127.0.0.1:4820"
 
@@ -16,8 +19,8 @@ struct HotRipClient {
             switch self { case .youtube_music: return "YT Music"; case .soundcloud: return "SoundCloud"; case .mixcloud: return "Mixcloud" }
         }
     }
-    enum Format: String, Codable, CaseIterable { case flac, mp3
-        var label: String { self == .flac ? "FLAC" : "MP3 320k" }
+    enum Format: String, Codable, CaseIterable { case flac, mp3, m4a
+        var label: String { self == .m4a ? "M4A" : self == .flac ? "FLAC" : "MP3 320k" }
     }
     enum Phase: String, Codable { case queued, downloading, postprocessing, done, error, canceled }
 
@@ -83,13 +86,15 @@ struct HotRipClient {
     }
 
     func search(_ source: Source, _ query: String, limit: Int = 10) async throws -> [SearchResult] {
-        try await post("search", ["source": source.rawValue, "query": query, "limit": limit])
+        if let native { return try await native.search(source, query, limit: limit) }
+        return try await post("search", ["source": source.rawValue, "query": query, "limit": limit])
     }
 
     private struct PreviewStream: Codable { var streamUrl: String }
 
     /// A short-lived URL to stream a search result from (HLS or AAC), to listen before getting it.
     func preview(_ source: Source, url: String) async throws -> URL {
+        if let native { return try await native.preview(source, url: url) }
         let p: PreviewStream = try await post("preview", ["source": source.rawValue, "url": url])
         guard let u = URL(string: p.streamUrl) else { throw URLError(.badURL) }
         return u

@@ -121,7 +121,7 @@ struct LibraryView: View {
                 }
             }
             .tjButton(TJ.mint, filled: gs.open)
-            .tip("**Get songs** you don't have yet: search YouTube Music and SoundCloud, or go through what you Shazamed, and download them into the library.")
+            .tip("**Get songs** you don't have yet: search YouTube and SoundCloud, preview a track and save it to your library.")
         }
     }
 

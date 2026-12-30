@@ -309,6 +309,10 @@ public struct RemoteSource: Equatable {
     /// renamed. The remote file gets the local file's modification time, whole seconds, so the
     /// listing and the mirror copy agree on the track's analysis stamp. Blocking.
     public func upload(_ local: URL, to relativePath: String) throws {
+        guard !relativePath.isEmpty, !relativePath.hasPrefix("/"),
+              !relativePath.split(separator: "/").contains("..") else {
+            throw Failure.ssh(status: -1, message: "Invalid upload destination")
+        }
         let attrs = try FileManager.default.attributesOfItem(atPath: local.path)
         let size = attrs[.size] as? Int ?? 0
         let mtime = Int((attrs[.modificationDate] as? Date ?? Date()).timeIntervalSince1970)
@@ -317,7 +321,11 @@ public struct RemoteSource: Equatable {
         let temp = (dir as NSString).appendingPathComponent(".\((remote as NSString).lastPathComponent).\(UUID().uuidString.prefix(8)).part")
         let q = Self.quote
         let cmd = "mkdir -p \(q(dir)) && cat > \(q(temp)) && [ \"$(stat -c %s \(q(temp)))\" -eq \(size) ]"
-            + " && touch -m -d @\(mtime) \(q(temp)) && mv -f \(q(temp)) \(q(remote)) || { rm -f \(q(temp)); exit 1; }"
+            + " && touch -m -d @\(mtime) \(q(temp)) && mv -nT -- \(q(temp)) \(q(remote))"
+            + " || { rm -f -- \(q(temp)); exit 1; }"
+            // A lost SSH reply can cause a retry. Accept identical bytes but never replace another song.
+            + " ; if [ -f \(q(temp)) ]; then cmp -s -- \(q(temp)) \(q(remote)); status=$?; rm -f -- \(q(temp));"
+            + " if [ $status = 1 ]; then exit 73; else exit $status; fi; fi"
         let handle = try FileHandle(forReadingFrom: local)
         defer { try? handle.close() }
         // Generous: about 0.5 MB/s at worst, plus the connection.

@@ -65,7 +65,7 @@ final class AppModel: ObservableObject {
     }
 
     let library = LibraryModel()
-    /// The Get songs drawer (downloads through HotRip).
+    /// The Get songs drawer (built-in or external HotRip).
     lazy var getSongs = GetSongsModel(library: library)
     /// File loaded on each deck, for marking it in the library.
     @Published var loadedPaths: [String?] = [nil, nil] { didSet { pinTracks() } }

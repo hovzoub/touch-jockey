@@ -3,7 +3,7 @@ import SwiftUI
 import TJCore
 
 /// The **Get songs** drawer beside the library: find a song on YouTube Music or SoundCloud (or
-/// in the Shazam list, or by link) and download it into the library through HotRip.
+/// in the Shazam list with external HotRip), preview it and add it to the library.
 struct GetSongsView: View {
     @EnvironmentObject var gs: GetSongsModel
     @EnvironmentObject var lib: LibraryModel
@@ -19,7 +19,9 @@ struct GetSongsView: View {
         VStack(alignment: .leading, spacing: 8) {
             header
             if gs.engineUp == false {
-                engineDown
+                if gs.builtIn {
+                    Text("Get songs tools are missing. Use a complete Touch Jockey build.").font(.tj(12)).foregroundColor(TJ.rose)
+                } else { engineDown }
             } else {
                 tabs
                 switch gs.tab {
@@ -41,7 +43,7 @@ struct GetSongsView: View {
         .clipShape(RoundedRectangle(cornerRadius: 10))
         .sheet(item: $opened) { r in
             SongPreviewView(result: r, client: gs.client, inLibrary: gs.inLibrary(artist: r.artist, title: r.title) != nil,
-                            headphones: m.headphones?.uid, format: gs.format) { artist, title in
+                            headphones: m.headphones?.uid, format: gs.outputFormat) { artist, title in
                 gs.get(r, artist: artist, title: title)
             }
         }
@@ -57,9 +59,13 @@ struct GetSongsView: View {
     private var header: some View {
         HStack(spacing: 8) {
             Cap(text: "Get songs")
-            InfoTip(Self.help)
-            badge(gs.engineUp == true ? "HotRip running" : gs.engineUp == false ? "HotRip not running" : "Connecting…",
-                  gs.engineUp == true ? TJ.mint : gs.engineUp == false ? TJ.rose : TJ.mute)
+            InfoTip(gs.builtIn ? Self.builtInHelp : Self.help)
+            if gs.builtIn {
+                badge("Built in", TJ.mint)
+            } else {
+                badge(gs.engineUp == true ? "HotRip running" : gs.engineUp == false ? "HotRip not running" : "Connecting…",
+                      gs.engineUp == true ? TJ.mint : gs.engineUp == false ? TJ.rose : TJ.mute)
+            }
             if let t = gs.tier, gs.engineUp == true {
                 switch t {
                 case "premium": badge("YT Music: Premium ~258k", TJ.gold)
@@ -106,25 +112,30 @@ struct GetSongsView: View {
     private var tabs: some View {
         HStack(spacing: 6) {
             tabButton("Search", .search)
-            tabButton(shazamTitle, .shazam)
+            if !gs.builtIn { tabButton(shazamTitle, .shazam) }
             tabButton("Paste a link", .link)
             tabButton(downloadsTitle, .downloads)
             Spacer(minLength: 6)
-            HStack(spacing: 0) {
-                ForEach(Client.Format.allCases, id: \.self) { f in
-                    Button { gs.format = f } label: {
-                        Text(f.label).font(.tj(11.5, weight: .semibold))
-                            .foregroundColor(gs.format == f ? .black : TJ.gold)
-                            .padding(.horizontal, 9).padding(.vertical, 4)
-                            .background(gs.format == f ? TJ.gold : Color.clear)
-                            .contentShape(Rectangle())
+            if gs.builtIn {
+                Text("M4A").font(.tj(11.5, weight: .semibold)).foregroundColor(TJ.gold)
+                    .tip("Saves the source audio with the artist and title you choose. Quality depends on the upload.")
+            } else {
+                HStack(spacing: 0) {
+                    ForEach([Client.Format.flac, .mp3], id: \.self) { f in
+                        Button { gs.format = f } label: {
+                            Text(f.label).font(.tj(11.5, weight: .semibold))
+                                .foregroundColor(gs.format == f ? .black : TJ.gold)
+                                .padding(.horizontal, 9).padding(.vertical, 4)
+                                .background(gs.format == f ? TJ.gold : Color.clear)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain).pointingHandCursor()
                     }
-                    .buttonStyle(.plain).pointingHandCursor()
                 }
+                .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(TJ.gold, lineWidth: 2))
+                .clipShape(RoundedRectangle(cornerRadius: 6))
+                .tip("**FLAC** is lossless and big (about 30–50 MB a song). **MP3 320k** is a fifth of that and sounds the same on most speakers.\n\nNew downloads use the one chosen here.")
             }
-            .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(TJ.gold, lineWidth: 2))
-            .clipShape(RoundedRectangle(cornerRadius: 6))
-            .tip("**FLAC** is lossless and big (about 30–50 MB a song). **MP3 320k** is a fifth of that and sounds the same on most speakers.\n\nNew downloads use the one chosen here.")
         }
     }
 
@@ -154,17 +165,23 @@ struct GetSongsView: View {
             HStack(spacing: 8) {
                 HStack(spacing: 6) {
                     Image(systemName: "magnifyingglass").foregroundColor(TJ.mute)
-                    TextField("Artist and title", text: $gs.query)
+                    TextField(gs.builtIn ? "Search YouTube and SoundCloud" : "Artist and title", text: $gs.query)
                         .textFieldStyle(.plain).focused($searchFocused)
                         .onSubmit { gs.search() }
                     if gs.searching { ProgressView().controlSize(.mini) }
                 }
                 .padding(.horizontal, 8).frame(height: 26)
                 .overlay(RoundedRectangle(cornerRadius: 6).stroke(searchFocused ? TJ.sky : Color.white.opacity(0.15), lineWidth: 1.5))
+                Button("Search") { gs.search() }.tjButton(TJ.sky)
+                    .disabled(gs.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
             .onAppear { searchFocused = true }
             if let e = gs.searchError {
                 Text(e).font(.tj(11.5)).foregroundColor(TJ.mute)
+            }
+            if gs.builtIn, gs.results.isEmpty, !gs.searching, gs.searchError == nil {
+                Text("Search by artist or title. Click a result to preview it and choose a name before saving.")
+                    .font(.tj(12)).foregroundColor(TJ.mute).fixedSize(horizontal: false, vertical: true)
             }
             if !gs.results.isEmpty {
                 ScrollView {
@@ -173,7 +190,7 @@ struct GetSongsView: View {
                     }
                 }
                 .frame(maxHeight: .infinity)
-                if gs.format == .flac, gs.results.contains(where: { $0.source == .youtube_music }) {
+                if gs.outputFormat == .flac, gs.results.contains(where: { $0.source == .youtube_music }) {
                     Text("YouTube Music gives about 258k at best, so FLAC from it is a lossless copy of a lossy file. SoundCloud is true FLAC only when the artist uploaded it.")
                         .font(.tj(10.5)).foregroundColor(TJ.mute).fixedSize(horizontal: false, vertical: true)
                 }
@@ -217,7 +234,7 @@ struct GetSongsView: View {
 
     private func sourceBadge(_ s: Client.Source) -> some View {
         let color = s == .youtube_music ? TJ.rose : s == .soundcloud ? TJ.b : TJ.a
-        return Text(s.label).font(.tj(10, weight: .semibold))
+        return Text(gs.client.label(s)).font(.tj(10, weight: .semibold))
             .foregroundColor(color)
             .padding(.horizontal, 6).padding(.vertical, 1)
             .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(color, lineWidth: 1.5))
@@ -233,14 +250,14 @@ struct GetSongsView: View {
     private var linkTab: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
-                TextField("A SoundCloud, YouTube Music or Mixcloud link", text: $gs.link)
+                TextField(gs.builtIn ? "Full YouTube or SoundCloud track link" : "A SoundCloud, YouTube Music or Mixcloud link", text: $gs.link)
                     .textFieldStyle(.plain).padding(.horizontal, 8).frame(height: 26)
                     .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.white.opacity(0.15), lineWidth: 1.5))
                     .onSubmit { gs.getLink() }
-                Button("Get") { gs.getLink() }.tjButton(TJ.mint).disabled(GetSongsModel.source(of: gs.link) == nil)
+                Button("Get") { gs.getLink() }.tjButton(TJ.mint).disabled(gs.linkSource == nil)
             }
-            if !gs.link.isEmpty, GetSongsModel.source(of: gs.link) == nil {
-                Text("That isn't a SoundCloud, YouTube or Mixcloud link.").font(.tj(11.5)).foregroundColor(TJ.rose)
+            if !gs.link.isEmpty, gs.linkSource == nil {
+                Text(gs.builtIn ? "Paste the full https link to one public track." : "Use a SoundCloud, YouTube or Mixcloud link.").font(.tj(11.5)).foregroundColor(TJ.rose)
             }
         }
     }
@@ -419,7 +436,7 @@ struct GetSongsView: View {
                     Button("Load \(deck == 0 ? "A" : "B")") { m.load(URL(fileURLWithPath: p), into: deck) }
                         .tjButton(TJ.deck(deck))
                 } else if case .failed = d.stage, d.source == .soundcloud, !d.handedOff, let alt = Optional(d) {
-                    Button("Try YT Music") {
+                    Button(gs.builtIn ? "Search again" : "Try YT Music") {
                         let names = [alt.artist, alt.title].filter { !$0.isEmpty }.joined(separator: " ")
                         gs.query = names.isEmpty ? GetSongsModel.linkWords(alt.url) ?? "" : names
                         gs.tab = .search; gs.search()
@@ -445,7 +462,7 @@ struct GetSongsView: View {
 
     private func progress(_ d: GetSongsModel.Download) -> Double? {
         switch d.stage {
-        case .downloading: return (d.percent ?? 0) / 100
+        case .downloading: return d.percent.map { $0 / 100 }
         case .converting, .moving: return 1
         default: return nil
         }
@@ -457,9 +474,10 @@ struct GetSongsView: View {
         case .starting: return "\(f) · Starting"
         case .waiting: return "\(f) · Waiting"
         case .downloading:
+            if d.percent == nil { return "\(f) · Getting audio…" }
             let eta = d.eta.map { $0 > 0 ? String(format: " · %d:%02d left", Int($0) / 60, Int($0) % 60) : "" } ?? ""
             return "\(f) · Downloading \(Int(d.percent ?? 0))%\(eta)"
-        case .converting: return "\(f) · Converting and tagging"
+        case .converting: return gs.builtIn ? "Adding tags" : "\(f) · Converting and tagging"
         case .moving: return "Adding to the library"
         case .uploading: return "Sending to \(lib.remote?.host ?? "the server")"
         case .uploadWaiting: return "On this Mac, upload waiting"
@@ -477,6 +495,14 @@ struct GetSongsView: View {
         default: return TJ.mute
         }
     }
+
+    static let builtInHelp = """
+        **Search** sends your words to YouTube and SoundCloud. Click a result to **Preview**, edit the artist and title, then **Save to library**. Only save music you have permission to download and use.
+
+        **Paste a link** takes a full link to one public track. Live, protected and sign-in only tracks or tracks without compatible audio may be unavailable.
+
+        **Downloads** shows the queue. Finished songs appear in your library as M4A. If you use a music server, they also upload there. Use **Settings → Library** to change the folder or enable external HotRip.
+        """
 
     static let help = """
         **Get songs** downloads tracks you don't have yet, through **HotRip** (a downloader that runs in Docker on this Mac).

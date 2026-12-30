@@ -2,7 +2,7 @@ import AppKit
 import Foundation
 import TJCore
 
-/// The **Get songs** drawer's state: searching and downloading through the HotRip engine, and
+/// The **Get songs** drawer's state: built-in search and imports or the optional HotRip engine, and
 /// bringing each finished song into the library.
 ///
 /// A finished file is moved from HotRip's library folder into the music server's mirror folder
@@ -14,6 +14,13 @@ final class GetSongsModel: ObservableObject {
     typealias Client = HotRipClient
 
     enum Tab: Equatable { case search, shazam, link, downloads }
+
+    // Fixed for this session so a preference change never hands a running job to another engine.
+    static let externalKey = "getSongsUseExternalHotRip"
+    let native: NativeSongs?
+    private var importing: (id: UUID, task: Task<Void, Never>)?
+    var builtIn: Bool { native != nil }
+    var outputFormat: Client.Format { builtIn ? .m4a : format }
 
     @Published var open = false
     @Published var tab: Tab = .search
@@ -116,14 +123,16 @@ final class GetSongsModel: ObservableObject {
         didSet { UserDefaults.standard.set(pendingUploads, forKey: Self.pendingKey) }
     }
 
-    init(library: LibraryModel) {
+    init(library: LibraryModel, tools: NativeSongs = .bundled) {
         lib = library
         let d = UserDefaults.standard
+        native = d.bool(forKey: Self.externalKey) ? nil : tools
         format = d.string(forKey: Self.formatKey).flatMap(Client.Format.init) ?? .flac
         pendingUploads = d.stringArray(forKey: Self.pendingKey) ?? []
         if !pendingUploads.isEmpty {
             DispatchQueue.main.asyncAfter(deadline: .now() + 20) { self.uploadPending() }
         }
+        guard !builtIn else { return }
         // Songs HotRip finished while Touch Jockey wasn't running come in once it's up.
         DispatchQueue.main.asyncAfter(deadline: .now() + 15) { self.checkEngine() }
     }
@@ -132,7 +141,7 @@ final class GetSongsModel: ObservableObject {
 
     var client: Client {
         let s = UserDefaults.standard.string(forKey: Self.engineURLKey).flatMap { $0.isEmpty ? nil : $0 } ?? Client.defaultURL
-        return Client(base: URL(string: s) ?? URL(string: Client.defaultURL)!)
+        return Client(base: URL(string: s) ?? URL(string: Client.defaultURL)!, native: native)
     }
 
     /// The HotRip checkout: its compose file starts the engine, and its `data/library` is where
@@ -157,6 +166,7 @@ final class GetSongsModel: ObservableObject {
 
     /// Asks the engine whether it's up; while the drawer is open and it isn't, asks again every 5 s.
     func checkEngine() {
+        if let native { engineUp = native.available; return }
         let c = client
         Task {
             let up = await c.health()
@@ -392,20 +402,28 @@ final class GetSongsModel: ObservableObject {
         searching = true
         searchError = nil
         searchedFor = q
-        let c = client, sources = Client.Source.allCases
-        searchTask = Task {
+        let c = client, sources = Client.Source.allCases.filter { !builtIn || $0 != .mixcloud }
+        results = []
+        searchTask = Task { @MainActor in
             var all: [[Client.SearchResult]] = []
-            var failure: String?
+            var failures: [String] = []
             await withTaskGroup(of: Result<[Client.SearchResult], Error>.self) { g in
                 for s in sources {
                     g.addTask {
-                        do { return .success(try await c.search(s, q, limit: s == .mixcloud ? 4 : 8)) } catch { return .failure(error) }
+                        do {
+                            return .success(try await c.search(s, q, limit: s == .mixcloud ? 4 : 8))
+                        } catch {
+                            return .failure(Client.Failure(code: "search", message: c.label(s) + " — " + error.localizedDescription))
+                        }
                     }
                 }
                 for await r in g {
                     switch r {
-                    case .success(let list): all.append(list)
-                    case .failure(let e): failure = e.localizedDescription
+                    case .success(let list):
+                        all.append(list)
+                        // Let the DJ preview results while the slower service is still searching.
+                        if c.native != nil, !Task.isCancelled, self.results.isEmpty { self.results = list.map(Self.tidy) }
+                    case .failure(let e): failures.append(e.localizedDescription)
                     }
                 }
             }
@@ -415,39 +433,65 @@ final class GetSongsModel: ObservableObject {
             for i in 0..<(songs.map(\.count).max() ?? 0) { for l in songs where i < l.count { merged.append(l[i]) } }
             merged += mixes
             if Task.isCancelled { return }
-            let list = merged.map(Self.tidy), failed = failure
-            await MainActor.run {
-                self.results = list
-                self.searching = false
-                self.searchError = list.isEmpty ? (failed ?? "Nothing found") : nil
-            }
+            let list = merged.map(Self.tidy), failed = failures.joined(separator: " · ")
+            self.results = list
+            self.searching = false
+            self.searchError = failed.isEmpty ? (list.isEmpty ? "Nothing found" : nil) : failed
         }
     }
 
     /// Queues a download of a search result.
     func get(_ r: Client.SearchResult, artist: String? = nil, title: String? = nil) {
-        enqueue(Download(source: r.source, url: r.url, artist: artist ?? r.artist, title: title ?? r.title, format: format,
+        enqueue(Download(source: r.source, url: r.url, artist: artist ?? r.artist, title: title ?? r.title, format: outputFormat,
                          duration: r.durationSec))
     }
 
     /// Queues a download of a pasted SoundCloud, YouTube (Music) or Mixcloud link.
     func getLink() {
         let s = link.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let source = Self.source(of: s) else { return }
+        guard let source = linkSource else { return }
         link = ""
-        enqueue(Download(source: source, url: s, artist: "", title: "", format: format))
+        enqueue(Download(source: source, url: s, artist: "", title: "", format: outputFormat))
     }
 
-    static func source(of link: String) -> Client.Source? {
-        guard let host = URL(string: link)?.host?.lowercased() else { return nil }
-        if host.hasSuffix("soundcloud.com") { return .soundcloud }
-        if host.hasSuffix("youtube.com") || host == "youtu.be" { return .youtube_music }
-        if host.hasSuffix("mixcloud.com") { return .mixcloud }
-        return nil
+    var linkSource: Client.Source? {
+        let s = link.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let source = NativeSongs.source(of: s), !builtIn || NativeSongs.track(s, on: source) else { return nil }
+        return source
+    }
+
+    private func runNext() {
+        guard importing == nil, let native,
+              let d = downloads.first(where: { $0.stage == .waiting }), let source = d.source else { return }
+        update(d.id) { $0.stage = .downloading }
+        let task = Task { @MainActor in
+            defer { self.importing = nil; self.runNext() }
+            do {
+                let song = try await native.fetch(source, url: d.url, artist: d.artist, title: d.title) { value in
+                    self.update(d.id) {
+                        guard $0.stage == .downloading else { return }
+                        $0.percent = value
+                        if value == nil { $0.stage = .converting }
+                    }
+                }
+                guard !Task.isCancelled else { song.discard(); return }
+                self.update(d.id) { $0.artist = song.result.artist; $0.title = song.result.title }
+                self.bringIn(d.id, result: song.result, staged: song)
+            } catch {
+                self.update(d.id) { $0.stage = Task.isCancelled ? .canceled : .failed(Self.describe(error)) }
+            }
+        }
+        importing = (d.id, task)
     }
 
     private func enqueue(_ d: Download) {
+        guard !getting(d.url) else { return }
         downloads.append(d)
+        if builtIn {
+            update(d.id) { $0.stage = .waiting }
+            runNext()
+            return
+        }
         let id = d.id, c = client
         Task {
             do {
@@ -474,6 +518,7 @@ final class GetSongsModel: ObservableObject {
     }
 
     func cancel(_ d: Download) {
+        if importing?.id == d.id { importing?.task.cancel() }
         guard let job = d.jobId else { update(d.id) { $0.stage = .canceled }; return }
         let c = client
         Task { await c.cancel(job) }
@@ -491,27 +536,34 @@ final class GetSongsModel: ObservableObject {
     // MARK: Into the library
 
     /// Moves a finished file into the mirror (or the music folder), then uploads it to the server.
-    private func bringIn(_ id: UUID, result: Client.DownloadResult) {
+    private func bringIn(_ id: UUID, result: Client.DownloadResult, staged: NativeSongs.Import? = nil) {
         let name = (result.path as NSString).lastPathComponent
-        guard !adopting.contains(name) else { return }
+        guard !adopting.contains(name), LibraryStore.audioExtensions.contains((name as NSString).pathExtension.lowercased()) else {
+            staged?.discard()
+            update(id) { $0.stage = .failed("Already adding this file or unsupported audio.") }
+            return
+        }
         adopting.insert(name)
         update(id) { $0.stage = .moving; $0.percent = nil }
-        let source = Self.hotripFolder.appendingPathComponent("data/library", isDirectory: true).appendingPathComponent(name)
+        let source = staged?.file ?? Self.hotripFolder.appendingPathComponent("data/library", isDirectory: true).appendingPathComponent(name)
         let remote = lib.remote
-        let rel = (Self.serverFolder as NSString).appendingPathComponent(name)
-        let dest = (remote?.localRoot ?? lib.root).appendingPathComponent(rel, isDirectory: false)
+        let folder = Self.serverFolder
+        let rel = (folder as NSString).appendingPathComponent(name)
+        let root = remote?.localRoot ?? lib.root
+        let dest = root.appendingPathComponent(rel, isDirectory: false)
+        let exists = lib.track(at: dest.path) != nil
         fileQueue.async {
+            defer { staged?.discard() }
             let fm = FileManager.default
             var failure: String?
             do {
-                try fm.createDirectory(at: dest.deletingLastPathComponent(), withIntermediateDirectories: true)
-                if fm.fileExists(atPath: dest.path) { try fm.removeItem(at: dest) }
-                try fm.moveItem(at: source, to: dest)
+                guard !exists else { throw Client.Failure(code: "exists", message: "Already in the library. Change the title to save a copy.") }
+                try NativeSongs.place(source, under: root, folder: folder, name: name)
                 // Whole seconds, so the server's copy (see `RemoteSource.upload`) gets the same stamp.
                 let now = Date(timeIntervalSince1970: Date().timeIntervalSince1970.rounded(.down))
                 try? fm.setAttributes([.modificationDate: now], ofItemAtPath: dest.path)
             } catch {
-                failure = fm.fileExists(atPath: source.path)
+                failure = staged != nil || fm.fileExists(atPath: source.path)
                     ? "couldn't move it into the library: \(error.localizedDescription)"
                     : "HotRip's file isn't in \(source.deletingLastPathComponent().path). Check the HotRip folder in Settings → Library."
             }
@@ -540,6 +592,11 @@ final class GetSongsModel: ObservableObject {
                     self.pendingUploads.removeAll { $0 == rel }
                     if let i = self.downloads.firstIndex(where: match) { self.downloads[i].stage = .done }
                     self.rescanSoon()
+                case .failure(RemoteSource.Failure.ssh(status: 73, message: _)):
+                    self.pendingUploads.removeAll { $0 == rel }
+                    if let i = self.downloads.firstIndex(where: match) {
+                        self.downloads[i].stage = .failed("Saved locally. A different file has this name on the server.")
+                    }
                 case .failure(let e):
                     NSLog("Touch Jockey: couldn't upload %@: %@", rel, e.localizedDescription)
                     if !FileManager.default.fileExists(atPath: local.path) { self.pendingUploads.removeAll { $0 == rel } }

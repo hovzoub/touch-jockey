@@ -106,6 +106,7 @@ struct SettingsView: View {
     @AppStorage(LibraryModel.remoteHostKey) private var remoteHost = ""
     @AppStorage(LibraryModel.remoteRootKey) private var remoteRoot = ""
     @AppStorage(LibraryModel.cacheCapKey) private var cacheCapGB = 0.0
+    @AppStorage(GetSongsModel.externalKey) private var externalHotRip = false
     @AppStorage(GetSongsModel.hotripFolderKey) private var hotripFolder = "~/code/hotrip"
     @AppStorage(GetSongsModel.serverFolderKey) private var getSongsFolder = "HotRip"
     @State private var copied = false
@@ -599,8 +600,14 @@ struct SettingsView: View {
             }
             musicServer
             row("Get songs") {
-                TextField("~/code/hotrip", text: $hotripFolder).textFieldStyle(.roundedBorder).frame(width: 260 * s)
-                    .tip("**HotRip folder**: where the HotRip downloader is on this Mac. **Get songs** (in the library) starts it from here, and picks up finished songs from its **data/library** folder.")
+                Toggle("Use external HotRip after restart", isOn: $externalHotRip)
+                    .tip("Leave off for built-in YouTube and SoundCloud. Turn on for a separate HotRip installation with Shazam and Mixcloud. Restart Touch Jockey to switch.")
+            }
+            if externalHotRip {
+                row("HotRip folder") {
+                    TextField("~/code/hotrip", text: $hotripFolder).textFieldStyle(.roundedBorder).frame(width: 260 * s)
+                        .tip("**HotRip folder**: where the HotRip downloader is on this Mac. **Get songs** (in the library) starts it from here, and picks up finished songs from its **data/library** folder.")
+                }
             }
             row("New songs in") {
                 TextField("HotRip", text: $getSongsFolder).textFieldStyle(.roundedBorder).frame(width: 160 * s)

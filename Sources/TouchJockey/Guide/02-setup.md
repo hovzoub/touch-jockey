@@ -1,5 +1,13 @@
 # Set up and look around
 
+## Find a song
+
+Open **Get songs** in the Library. Search by artist or title, then click a YouTube or SoundCloud result. Choose **Preview** to listen. With headphones set up, the preview plays there. Otherwise it uses your Mac’s default output.
+
+Check the artist and title, then click **Save to library**. Only save music you have permission to download and use. Open **Downloads** to see progress, cancel or load the finished song. With a music server set up, your Mac also sends the file there.
+
+Use **Paste a link** with the full address of one public track. If a source requires sign-in, protects the audio or has no compatible version, try another result.
+
 ## Load two tracks
 
 1. In the **Library** on the left, double-click a track. It goes into **deck A**, the outgoing deck: the one the crowd hears.

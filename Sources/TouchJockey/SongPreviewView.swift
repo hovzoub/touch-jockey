@@ -4,7 +4,7 @@ import TJCore
 
 /// Streams a search result to listen to before getting it. It plays on the headphones when
 /// they're set up in Touch Jockey, so it doesn't go out on the speakers during a mix; otherwise on
-/// the Mac's default output. Nothing is downloaded: HotRip hands over a stream URL.
+/// the Mac's default output. Both engines return a temporary stream URL.
 @MainActor
 final class SongPreviewer: ObservableObject {
     enum State: Equatable { case idle, loading, playing, paused, failed(String) }
@@ -12,6 +12,7 @@ final class SongPreviewer: ObservableObject {
     @Published private(set) var position: Double = 0
     @Published private(set) var duration: Double?
 
+    private var request: Task<Void, Never>?
     private var player: AVPlayer?
     private var timeObserver: Any?
     private var statusObserver: NSKeyValueObservation?
@@ -32,6 +33,8 @@ final class SongPreviewer: ObservableObject {
     }
 
     func stop() {
+        request?.cancel()
+        request = nil
         player?.pause()
         if let t = timeObserver { player?.removeTimeObserver(t) }
         statusObserver = nil
@@ -41,28 +44,40 @@ final class SongPreviewer: ObservableObject {
     }
 
     private func start(_ r: HotRipClient.SearchResult, client: HotRipClient, device: String?) {
+        stop()
+        position = 0
         state = .loading
         duration = r.durationSec
-        Task {
+        request = Task { [self] in
             do {
                 let url = try await client.preview(r.source, url: r.url)
-                guard state == .loading else { return }
+                guard !Task.isCancelled, state == .loading else { return }
                 let p = AVPlayer(url: url)
                 if let device { p.audioOutputDeviceUniqueID = device }
                 player = p
-                statusObserver = p.currentItem?.observe(\.status) { [weak self] item, _ in
+                statusObserver = p.currentItem?.observe(\.status, options: [.initial, .new]) { [weak self] item, _ in
                     guard item.status == .failed else { return }
                     let why = item.error?.localizedDescription ?? "couldn't play it"
-                    DispatchQueue.main.async { [weak self] in self?.state = .failed(why) }
+                    DispatchQueue.main.async { [weak self] in
+                        guard self?.player?.currentItem === item else { return }
+                        self?.state = .failed(why)
+                    }
                 }
-                timeObserver = p.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.25, preferredTimescale: 600), queue: .main) { [weak self] t in
-                    let s = t.seconds; DispatchQueue.main.async { [weak self] in self?.position = s }
+                timeObserver = p.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.25, preferredTimescale: 600), queue: .main) { [weak self, weak p] t in
+                    let s = t.seconds
+                    guard s.isFinite else { return }
+                    DispatchQueue.main.async { [weak self, weak p] in
+                        guard let p, self?.player === p else { return }
+                        self?.position = s
+                    }
                 }
                 p.play()
                 state = .playing
             } catch let e as HotRipClient.Failure {
+                guard !Task.isCancelled else { return }
                 state = .failed(e.code == "drm" ? "This one is protected (DRM), so it can't be previewed or downloaded from here." : e.message)
             } catch {
+                guard !Task.isCancelled else { return }
                 state = .failed(error.localizedDescription)
             }
         }
@@ -99,7 +114,7 @@ struct SongPreviewView: View {
                     Text(result.title).font(.tj(15, weight: .semibold)).lineLimit(3).fixedSize(horizontal: false, vertical: true)
                     Text(result.artist).font(.tj(13)).foregroundColor(TJ.mute).lineLimit(1)
                     HStack(spacing: 8) {
-                        Text(result.source.label).font(.tj(10.5, weight: .semibold)).foregroundColor(TJ.mute)
+                        Text(client.label(result.source)).font(.tj(10.5, weight: .semibold)).foregroundColor(TJ.mute)
                         if let d = result.durationSec { Text(Self.time(d)).font(.tj(10.5).monospacedDigit()).foregroundColor(TJ.mute) }
                         if let u = URL(string: result.url) {
                             Button("Open page") { NSWorkspace.shared.open(u) }.buttonStyle(.borderless).font(.tj(10.5)).foregroundColor(TJ.sky)
@@ -116,9 +131,12 @@ struct SongPreviewView: View {
             Cap(text: "Save as")
             field("Artist", $artist).focused($focused)
             field("Title", $title)
-            Text("\(artist) - \(title).\(format.rawValue)")
+            Text(client.native != nil ? NativeSongs.filename(artist: artist, title: title) : "\(artist) - \(title).\(format.rawValue)")
                 .font(.tj(10.5)).foregroundColor(TJ.mute).lineLimit(1).truncationMode(.middle)
             HStack {
+                if client.native != nil {
+                    Text("Only save music you have permission to use.").font(.tj(10.5)).foregroundColor(TJ.mute)
+                }
                 Spacer()
                 Button("Cancel") { close() }.tjButton(TJ.mute).keyboardShortcut(.cancelAction)
                 Button(inLibrary ? "Save to library anyway" : "Save to library", action: submit)
@@ -138,6 +156,7 @@ struct SongPreviewView: View {
     }
 
     /// Play/pause, how far in, and where it's playing.
+    private var request: Task<Void, Never>?
     private var player: some View {
         VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 10) {
