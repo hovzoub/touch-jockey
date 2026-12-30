@@ -40,6 +40,30 @@ final class AppModel: ObservableObject {
     }
 
     let mix = MixEngine()
+    @Published private(set) var recording: SetRecorder.State = .idle
+    @Published var recordingError: String?
+    private var quitObserver: NSObjectProtocol?
+
+    func toggleRecording() {
+        if recording.active { mix.recorder.stop() }
+        else { mix.startRecording() }
+    }
+
+    func showSets() {
+        if case .saved(let url) = recording, FileManager.default.fileExists(atPath: url.path) {
+            NSWorkspace.shared.activateFileViewerSelecting([url])
+        } else {
+            do {
+                try FileManager.default.createDirectory(at: SetRecorder.folder, withIntermediateDirectories: true)
+                NSWorkspace.shared.open(SetRecorder.folder)
+            } catch { recordingError = error.localizedDescription }
+        }
+    }
+
+    deinit {
+        if let quitObserver { NotificationCenter.default.removeObserver(quitObserver) }
+    }
+
     let library = LibraryModel()
     /// The Get songs drawer (downloads through HotRip).
     lazy var getSongs = GetSongsModel(library: library)
@@ -200,6 +224,14 @@ final class AppModel: ObservableObject {
         mix.setHeadphoneVolume(ud.object(forKey: SettingsKey.headphoneVolume) as? Double ?? SettingsKey.initialVolume)
         do { try mix.start() } catch { status = "Audio engine failed to start: \(error.localizedDescription)" }
         mix.onChange = { [weak self] in self?.refresh() }
+        mix.recorder.onChange = { [weak self] state in
+            self?.recording = state
+            if case .failed(let message) = state { self?.recordingError = message }
+        }
+        quitObserver = NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification,
+                                                               object: nil, queue: .main) { [weak self] _ in
+            self?.mix.recorder.finishBeforeQuit()
+        }
         mix.onHandoffReport = { [weak self] r in self?.record(r) }
 
         let root = Self.surfaceFolder()

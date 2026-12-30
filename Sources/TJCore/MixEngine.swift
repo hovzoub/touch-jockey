@@ -84,6 +84,12 @@ public final class MixEngine {
 
     /// Both decks after their faders: what the speakers play.
     let programBus = AVAudioMixerNode()
+    public let recorder = SetRecorder()
+
+    public func startRecording(in folder: URL = SetRecorder.folder) {
+        recorder.start(on: programBus, in: folder, testing: testingTiming)
+    }
+
     /// Decks sent to the headphones (their cue sends).
     let cueBus = AVAudioMixerNode()
     private let outputDelay = OutputDelay()
@@ -113,7 +119,7 @@ public final class MixEngine {
     /// A short, uneven pulse pattern is easier to align than a constant beat.
     /// Both outputs use the same program signal and their own volume controls.
     public func startTimingTest() {
-        guard canAdjustDelay, engine.isRunning, !testingTiming, !decks.contains(where: { $0.isPlaying }),
+        guard !recorder.state.active, canAdjustDelay, engine.isRunning, !testingTiming, !decks.contains(where: { $0.isPlaying }),
               speakerVolume > 0, headphoneVolume > 0 else { return }
         let format = Deck.chainFormat
         let rate = format.sampleRate
@@ -219,6 +225,7 @@ public final class MixEngine {
     }
 
     deinit {
+        recorder.finishBeforeQuit()
         headphoneRetry?.cancel()
         configurationCheck?.cancel()
         if let configurationObserver { NotificationCenter.default.removeObserver(configurationObserver) }
@@ -272,6 +279,7 @@ public final class MixEngine {
     /// on its way to the old device, so the rendered position would resume that far on: on AirPlay
     /// about 2 s, a jump forward. (`outputLatency` is still the old device's here.)
     private func pauseForDeviceSwitch() {
+        recorder.stop()
         for i in decks.indices where decks[i].isPlaying {
             let d = decks[i]
             let heard = d.currentBeat().flatMap { b in
@@ -948,6 +956,7 @@ public final class MixEngine {
     }
 
     public func stopAll() {
+        recorder.stop()
         stopTimingTest()
         previewing.removeAll()
         for i in decks.indices { cancelBrake(deck: i) }

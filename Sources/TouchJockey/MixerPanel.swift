@@ -73,8 +73,8 @@ struct MixerPanel: View {
                     .tip("**Play all**: start both decks together, each from where it's parked, with their beats lined up.\n\nIf one deck is already playing, the other joins on its next beat.\n\nShortcut: **Space**")
                 Button("Stop all") { m.stopAll() }.tjButton(TJ.rose).fixedSize()
                     .tip(mixerMode
-                         ? "**Stop all**: stop both decks and send each back to its **cue point**: bar 1, unless you set one with CUE or **Practice tracks** parked it near the end.\n\nThe mixer's EQ and faders stay where they are."
-                         : "**Stop all**: stop both decks, send each back to its **cue point**, and reset the handoff lanes.\n\nThe cue point is bar 1, unless you set one with CUE or **Practice tracks** parked the deck near its end.")
+                         ? "**Stop all** saves any recording. It stops both decks and sends each back to its **cue point**: bar 1, unless you set one with CUE or **Practice tracks** parked it near the end.\n\nThe mixer's EQ and faders stay where they are."
+                         : "**Stop all** saves any recording. It stops both decks, sends each back to its **cue point**, and resets the handoff lanes.\n\nThe cue point is bar 1, unless you set one with CUE or **Practice tracks** parked the deck near its end.")
             }
             if !allOnDevice, let note = onDeviceNote { onDeviceRow(note) }
             if mixerMode {

@@ -714,7 +714,7 @@ struct SettingsView: View {
                 if let issue = m.outputIssue { Text(issue).font(.tj(12)).foregroundColor(TJ.gold) }
                 if m.headphones != nil {
                     if m.mix.canAdjustDelay {
-                        OutputTimingView(ms: m.outputDelayMS, testing: m.testingTiming,
+                        OutputTimingView(ms: m.outputDelayMS, testing: m.testingTiming, recording: m.recording.active,
                                          playing: m.decks.contains { $0.playing },
                                          muted: m.speakerVolume == 0 || m.headphoneVolume == 0,
                                          setDelay: m.setOutputDelay) {

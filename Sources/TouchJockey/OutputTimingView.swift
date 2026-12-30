@@ -4,6 +4,7 @@ import TJCore
 struct OutputTimingView: View {
     let ms: Int
     let testing: Bool
+    let recording: Bool
     let playing: Bool
     let muted: Bool
     let setDelay: (Int) -> Void
@@ -69,10 +70,10 @@ struct OutputTimingView: View {
                 Spacer()
                 Button(testing ? "Stop test" : "Test sound", action: toggleTest)
                     .tjButton(TJ.sky, filled: testing)
-                    .disabled(!testing && (playing || muted))
+                    .disabled(!testing && (recording || playing || muted))
             }
-            if !testing && (playing || muted) {
-                Text(playing ? "Pause both decks to test." : "Raise both volumes above zero to test.")
+            if !testing && (recording || playing || muted) {
+                Text(recording ? "Finish recording before testing." : playing ? "Pause both decks to test." : "Raise both volumes above zero to test.")
                     .font(.tj(12)).foregroundColor(TJ.gold)
             }
         }

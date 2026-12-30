@@ -46,6 +46,13 @@ struct TouchJockeyApp: App {
         }
         .windowStyle(.hiddenTitleBar)
         .commands {
+            CommandGroup(after: .newItem) {
+                Button(model.recording.active ? "Stop Recording Set" : "Record Set") { model.toggleRecording() }
+                    .keyboardShortcut("r")
+                    .disabled(model.testingTiming || model.recording == .saving || model.recording == .starting
+                              || (model.showStart && !model.recording.active))
+                Button("Show Recorded Sets in Finder") { model.showSets() }
+            }
             CommandGroup(replacing: .appSettings) {
                 Button("Settings…") { model.openSettings() }
                     .keyboardShortcut(",")
@@ -386,6 +393,12 @@ struct ContentView: View {
                 ContentView.splashDone = true
                 withAnimation(.easeOut(duration: 0.45)) { showSplash = false }
             }
+        }
+        .alert("Set recording", isPresented: Binding(get: { m.recordingError != nil },
+                                                    set: { if !$0 { m.recordingError = nil } })) {
+            Button("OK") { m.recordingError = nil }
+        } message: {
+            Text(m.recordingError ?? "")
         }
         .coordinateSpace(name: tooltipSpace)
         .overlay(TooltipLayer())
@@ -737,6 +750,8 @@ struct ContentView: View {
                 Text(m.status).font(.tj(11)).foregroundColor(TJ.mute).lineLimit(1)
                 Spacer()
                 connectedIndicator
+                SetRecordingControl(state: m.recording, testing: m.testingTiming,
+                                    toggle: m.toggleRecording, reveal: m.showSets)
                 AutoButton(menu: vibeMenu)
                 if m.autoOn {
                     Button { m.autoSkip() } label: { Label("Skip", systemImage: "forward.end") }
@@ -748,7 +763,13 @@ struct ContentView: View {
                 Button { withAnimation(.easeOut(duration: 0.3)) { m.showStart = true } } label: { Image(systemName: "house") }
                     .tjButton(TJ.mute)
                     .tip("**Start screen**: switch between **Game mode** and **Free practice**. The music keeps playing.\n\nShortcut: **⇧⌘H**")
-                Button { m.showGuide = true } label: { Label("Guide", systemImage: "book") }
+                Button { m.showGuide = true } label: {
+                    ViewThatFits(in: .horizontal) {
+                        Label("Guide", systemImage: "book")
+                        Image(systemName: "book")
+                    }
+                }
+                    .accessibilityLabel("DJ Guide")
                     .tjButton(TJ.gold)
                     .tip("**DJ Guide**: learn DJing step by step, one technique at a time.\n\nShortcut: **⌘?**")
                 Button { m.openSettings() } label: { Image(systemName: "gearshape") }
@@ -812,7 +833,11 @@ struct ContentView: View {
         return Button { m.openSettings(.skills) } label: {
             HStack(spacing: 6) {
                 Image(systemName: g.mode == .free ? "slider.horizontal.3" : "gamecontroller.fill")
-                Text(text).lineLimit(1).monospacedDigit()
+                ViewThatFits(in: .horizontal) {
+                    Text(text)
+                    Text(g.mode == .free ? "Practice" : "Level \(lv.number)")
+                }
+                .lineLimit(1).monospacedDigit().accessibilityLabel(text)
                 if let f = fraction {
                     ZStack(alignment: .leading) {
                         RoundedRectangle(cornerRadius: 2).fill(color.opacity(0.25))
@@ -1008,8 +1033,13 @@ struct ContentView: View {
     /// How many phones and tablets are connected. Click for the code to scan and the steps.
     var connectedIndicator: some View {
         Button { m.openSettings(.connect) } label: {
-            Label(m.surfaces == 1 ? "1 connected" : "\(m.surfaces) connected",
-                  systemImage: "iphone.radiowaves.left.and.right")
+            let connections = "\(m.surfaces) connected"
+            ViewThatFits(in: .horizontal) {
+                Label(connections, systemImage: "iphone.radiowaves.left.and.right")
+                Label(String(m.surfaces), systemImage: "iphone.radiowaves.left.and.right")
+            }
+                .accessibilityLabel(connections)
+                .fixedSize(horizontal: false, vertical: true)
                 .font(.tj(11.5, weight: .semibold)).monospacedDigit()
                 .foregroundColor(m.surfaces > 0 ? TJ.mint : TJ.mute)
                 .padding(.horizontal, 6).padding(.vertical, 4)

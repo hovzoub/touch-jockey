@@ -25,6 +25,15 @@ If you hear an echo, pause both decks and set both volumes low. In **Settings �
 
 Delaying headphones also delays private cues. For quick cueing, reset the delay and monitor the mix in your headphones.
 
+## Record a set
+
+1. Click **Record set** at the bottom of the Mac window or press **⌘R**. Wait for the timer before you start the first track. You can also start recording mid-song.
+2. Mix as usual. The recording includes your blends, EQ and effects. You can turn down the speakers or cue the next track privately without changing the file. The microphone stays off.
+3. Click **Stop** beside the timer or press **⌘R** again to save while the decks keep playing.
+4. Click **Saved** to select the file in Finder. You can also choose **File → Show Recorded Sets in Finder**.
+
+Each take gets a new stereo M4A file in **Music → Touch Jockey Sets**. Pausing both decks records the gap. **Stop all**, switching to a different audio output and quitting the app finish the take. Start a new recording after an output switch.
+
 ## Connect your phone
 
 Your phone is the instrument: you'll blend with your fingers.

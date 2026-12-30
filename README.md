@@ -84,6 +84,14 @@ Load a track into each deck from the window. Then open Settings (**⌘,**, or cl
 **0 connected** in the status line), scan the QR code with a phone on the same Wi-Fi, tap **Start A**, then
 **Bring in B next phrase**, and drag the lanes.
 
+### Record a set
+
+Click **Record set** in the Mac status line or press **⌘R**. Wait for the timer, then mix by hand or with Auto. Click **Stop** beside the timer to finish without interrupting playback. **Saved** reveals the file in Finder. Use **File → Show Recorded Sets in Finder** to return to the folder.
+
+Sets are dated stereo M4A files in `~/Music/Touch Jockey Sets` (AAC, 44.1 kHz, 256 kbps, about 115 MB per hour). The library skips this folder when scanning Music. The tap captures the main mix after faders and effects, before speaker and headphone levels, cues and output delays. No microphone or system audio is captured. Pauses record silence. **Stop all**, changing outputs and normal quit finalize the file.
+
+Run `bash scripts/recording_test.sh` to check the saved channels, cue isolation, faders and file handling using generated tracks with the hardware output muted.
+
 ### Keyboard shortcuts
 
 | Keys | Action |
@@ -91,6 +99,7 @@ Load a track into each deck from the window. Then open Settings (**⌘,**, or cl
 | **⌘,** | Settings |
 | **⌘+** / **⌘−** / **⌘0** | Bigger, smaller, actual-size text |
 | **⌘F** | Search the library |
+| **⌘R** | Start or finish recording a set |
 | **⌥⌘R** | Restart Touch Jockey |
 | **Esc** / **Return** | Close Settings |
 

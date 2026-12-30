@@ -155,13 +155,18 @@ public final class LibraryStore {
         var roots = [root]
         if let mirror = remote?.localRoot, !mirror.standardizedFileURL.path.hasPrefix(root.standardizedFileURL.path + "/"),
            mirror.standardizedFileURL.path != root.standardizedFileURL.path { roots.append(mirror) }
+        let sets = SetRecorder.folder.standardizedFileURL
         for walkRoot in roots {
             guard let walker = FileManager.default.enumerator(at: walkRoot, includingPropertiesForKeys: keys,
                                                               options: [.skipsHiddenFiles, .skipsPackageDescendants]) else { continue }
             for case let url as URL in walker {
-                // Never look inside Apple Music's or iTunes' own library folders: macOS guards them
-                // with a media-library permission prompt, and they aren't DJ files anyway.
-                if Self.isProtectedMediaFolder(url) { walker.skipDescendants(); continue }
+                // Skip protected media and our own sets. Directory enumeration can expand
+                // /var into /private/var, so compare standardized paths on both sides.
+                if Self.isProtectedMediaFolder(url) ||
+                    (url.lastPathComponent == sets.lastPathComponent && url.standardizedFileURL.path == sets.path) {
+                    walker.skipDescendants()
+                    continue
+                }
                 guard Self.audioExtensions.contains(url.pathExtension.lowercased()),
                       let values = try? url.resourceValues(forKeys: Set(keys)), values.isRegularFile == true else { continue }
                 let modified = values.contentModificationDate ?? .distantPast
